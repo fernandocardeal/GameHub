@@ -1,0 +1,452 @@
+[
+  {
+    "id": "steam",
+    "name": "Steam",
+    "short": "ST",
+    "color": "#66c0f4",
+    "group": "major",
+    "publisher_keywords": [],
+    "ignore_names": ["steam"]
+  },
+  {
+    "id": "epic",
+    "name": "Epic Games",
+    "short": "EG",
+    "color": "#e2e8f0",
+    "group": "major",
+    "publisher_keywords": [],
+    "ignore_names": ["epic games launcher", "epic online services", "ue4 prerequisites", "unreal engine"]
+  },
+  {
+    "id": "xbox",
+    "name": "Xbox",
+    "short": "XB",
+    "color": "#22c55e",
+    "group": "major",
+    "publisher_keywords": [],
+    "ignore_names": ["xbox"]
+  },
+  {
+    "id": "ubisoft",
+    "name": "Ubisoft Connect",
+    "short": "UB",
+    "color": "#60a5fa",
+    "group": "major",
+    "publisher_keywords": [],
+    "ignore_names": ["ubisoft connect", "ubisoft game launcher", "ubisoft anti-cheat"]
+  },
+  {
+    "id": "ea",
+    "name": "EA App",
+    "short": "EA",
+    "color": "#fb7185",
+    "group": "major",
+    "publisher_keywords": [],
+    "ignore_names": ["ea app", "origin", "ea desktop", "ea anticheat"]
+  },
+  {
+    "id": "rockstar",
+    "name": "Rockstar Games",
+    "short": "R*",
+    "color": "#f59e0b",
+    "group": "major",
+    "publisher_keywords": [],
+    "ignore_names": ["rockstar games launcher", "rockstar games social club", "rockstar games sdk"]
+  },
+  {
+    "id": "gog",
+    "name": "GOG Galaxy",
+    "short": "GOG",
+    "color": "#a855f7",
+    "group": "major",
+    "publisher_keywords": ["gog.com"],
+    "ignore_names": ["gog galaxy"]
+  },
+  {
+    "id": "battlenet",
+    "name": "Battle.net",
+    "short": "BN",
+    "color": "#38bdf8",
+    "group": "major",
+    "publisher_keywords": ["blizzard entertainment"],
+    "ignore_names": ["battle.net", "blizzard battle.net"]
+  },
+  {
+    "id": "riot",
+    "name": "Riot Games",
+    "short": "RG",
+    "color": "#ef4444",
+    "group": "major",
+    "publisher_keywords": ["riot games"],
+    "ignore_names": ["riot client", "riot vanguard"]
+  },
+  {
+    "id": "amazon",
+    "name": "Amazon Games",
+    "short": "AZ",
+    "color": "#fb923c",
+    "group": "major",
+    "publisher_keywords": ["amazon games"],
+    "ignore_names": ["amazon games"]
+  },
+  {
+    "id": "itch",
+    "name": "itch.io",
+    "short": "IT",
+    "color": "#fa5c5c",
+    "group": "major",
+    "publisher_keywords": ["itch corp", "itch.io"],
+    "ignore_names": ["itch"]
+  },
+  {
+    "id": "humble",
+    "name": "Humble App",
+    "short": "HB",
+    "color": "#dc2626",
+    "group": "major",
+    "publisher_keywords": ["humble bundle", "humble games"],
+    "ignore_names": ["humble app"]
+  },
+  {
+    "id": "hoyoverse",
+    "name": "HoYoPlay",
+    "short": "HY",
+    "color": "#60a5fa",
+    "group": "other",
+    "publisher_keywords": ["cognosphere", "hoyoverse", "mihoyo"],
+    "ignore_names": ["hoyoplay", "hoyoverse launcher"]
+  },
+  {
+    "id": "wargaming",
+    "name": "Wargaming.net",
+    "short": "WG",
+    "color": "#f97316",
+    "group": "other",
+    "publisher_keywords": ["wargaming"],
+    "ignore_names": ["wargaming.net game center"]
+  },
+  {
+    "id": "playstation",
+    "name": "PlayStation PC",
+    "short": "PS",
+    "color": "#3b82f6",
+    "group": "other",
+    "publisher_keywords": ["playstation pc", "sony interactive entertainment"],
+    "ignore_names": ["playstation pc sdk"]
+  },
+  {
+    "id": "bethesda",
+    "name": "Bethesda.net",
+    "short": "BE",
+    "color": "#94a3b8",
+    "group": "other",
+    "publisher_keywords": ["bethesda softworks", "zenimax"],
+    "ignore_names": ["bethesda.net launcher"]
+  },
+  {
+    "id": "roblox",
+    "name": "Roblox",
+    "short": "RB",
+    "color": "#e2e8f0",
+    "group": "other",
+    "publisher_keywords": ["roblox corporation"],
+    "ignore_names": ["roblox studio"]
+  },
+  {
+    "id": "minecraft",
+    "name": "Minecraft",
+    "short": "MC",
+    "color": "#4ade80",
+    "group": "other",
+    "publisher_keywords": ["mojang"],
+    "ignore_names": []
+  },
+  {
+    "id": "kuro",
+    "name": "Kuro Games",
+    "short": "KG",
+    "color": "#38bdf8",
+    "group": "other",
+    "publisher_keywords": ["kuro games", "kuro technology"],
+    "ignore_names": ["kuro launcher"]
+  },
+  {
+    "id": "nexon",
+    "name": "Nexon Launcher",
+    "short": "NX",
+    "color": "#2563eb",
+    "group": "other",
+    "publisher_keywords": ["nexon"],
+    "ignore_names": ["nexon launcher", "nexon game security"]
+  },
+  {
+    "id": "ncsoft",
+    "name": "NCSoft Purple",
+    "short": "NC",
+    "color": "#a855f7",
+    "group": "other",
+    "publisher_keywords": ["ncsoft"],
+    "ignore_names": ["purple"]
+  },
+  {
+    "id": "pearlabyss",
+    "name": "Pearl Abyss",
+    "short": "PA",
+    "color": "#cbd5e1",
+    "group": "other",
+    "publisher_keywords": ["pearl abyss"],
+    "ignore_names": []
+  },
+  {
+    "id": "garena",
+    "name": "Garena",
+    "short": "GA",
+    "color": "#ef4444",
+    "group": "other",
+    "publisher_keywords": ["garena"],
+    "ignore_names": ["garena"]
+  },
+  {
+    "id": "mygames",
+    "name": "MY.GAMES",
+    "short": "MY",
+    "color": "#38bdf8",
+    "group": "other",
+    "publisher_keywords": ["my.games", "my.com"],
+    "ignore_names": ["my.games gamecenter", "gamecenter"]
+  },
+  {
+    "id": "plarium",
+    "name": "Plarium Play",
+    "short": "PL",
+    "color": "#6366f1",
+    "group": "other",
+    "publisher_keywords": ["plarium"],
+    "ignore_names": ["plarium play"]
+  },
+  {
+    "id": "arcgames",
+    "name": "Arc Games",
+    "short": "AR",
+    "color": "#3b82f6",
+    "group": "other",
+    "publisher_keywords": ["arc games", "perfect world entertainment", "gearbox publishing"],
+    "ignore_names": ["arc"]
+  },
+  {
+    "id": "glyph",
+    "name": "Glyph",
+    "short": "GL",
+    "color": "#06b6d4",
+    "group": "other",
+    "publisher_keywords": ["trion worlds", "gamigo"],
+    "ignore_names": ["glyph"]
+  },
+  {
+    "id": "stove",
+    "name": "STOVE",
+    "short": "SV",
+    "color": "#f97316",
+    "group": "other",
+    "publisher_keywords": ["smilegate"],
+    "ignore_names": ["stove"]
+  },
+  {
+    "id": "wegame",
+    "name": "WeGame",
+    "short": "WE",
+    "color": "#eab308",
+    "group": "other",
+    "publisher_keywords": ["tencent games", "wegame"],
+    "ignore_names": ["wegame"]
+  },
+  {
+    "id": "netease",
+    "name": "NetEase / Loading Bay",
+    "short": "NE",
+    "color": "#ef4444",
+    "group": "other",
+    "publisher_keywords": ["netease"],
+    "ignore_names": ["loading bay"]
+  },
+  {
+    "id": "4game",
+    "name": "4game",
+    "short": "4G",
+    "color": "#22d3ee",
+    "group": "other",
+    "publisher_keywords": ["innova", "4game"],
+    "ignore_names": ["4game"]
+  },
+  {
+    "id": "kakaogames",
+    "name": "Kakao Games",
+    "short": "KK",
+    "color": "#facc15",
+    "group": "other",
+    "publisher_keywords": ["kakao games"],
+    "ignore_names": []
+  },
+  {
+    "id": "legacygames",
+    "name": "Legacy Games",
+    "short": "LG",
+    "color": "#c084fc",
+    "group": "other",
+    "publisher_keywords": ["legacy games"],
+    "ignore_names": ["legacy games launcher"]
+  },
+  {
+    "id": "bigfish",
+    "name": "Big Fish Games",
+    "short": "BF",
+    "color": "#38bdf8",
+    "group": "other",
+    "publisher_keywords": ["big fish games"],
+    "ignore_names": ["big fish games: game manager"]
+  },
+  {
+    "id": "wildtangent",
+    "name": "WildTangent",
+    "short": "WT",
+    "color": "#22c55e",
+    "group": "other",
+    "publisher_keywords": ["wildtangent"],
+    "ignore_names": ["wildtangent games app"]
+  },
+  {
+    "id": "gamehouse",
+    "name": "GameHouse",
+    "short": "GH",
+    "color": "#f472b6",
+    "group": "other",
+    "publisher_keywords": ["gamehouse"],
+    "ignore_names": ["gamehouse games app"]
+  },
+  {
+    "id": "gamejolt",
+    "name": "Game Jolt",
+    "short": "GJ",
+    "color": "#bef264",
+    "group": "other",
+    "publisher_keywords": ["game jolt"],
+    "ignore_names": ["game jolt client"]
+  },
+  {
+    "id": "indiegala",
+    "name": "IndieGala",
+    "short": "IG",
+    "color": "#fb7185",
+    "group": "other",
+    "publisher_keywords": ["indiegala"],
+    "ignore_names": ["galaClient", "indiegala client"]
+  },
+  {
+    "id": "kartridge",
+    "name": "Kartridge",
+    "short": "KT",
+    "color": "#f97316",
+    "group": "other",
+    "publisher_keywords": ["kongregate", "kartridge"],
+    "ignore_names": ["kartridge"]
+  },
+  {
+    "id": "googleplay",
+    "name": "Google Play Games",
+    "short": "GP",
+    "color": "#34d399",
+    "group": "other",
+    "publisher_keywords": ["google play games"],
+    "ignore_names": ["google play games beta"]
+  },
+  {
+    "id": "meta",
+    "name": "Meta Quest Link",
+    "short": "MQ",
+    "color": "#60a5fa",
+    "group": "other",
+    "publisher_keywords": ["oculus", "meta platforms"],
+    "ignore_names": ["oculus", "meta quest link"]
+  },
+  {
+    "id": "viveport",
+    "name": "VIVEPORT",
+    "short": "VP",
+    "color": "#38bdf8",
+    "group": "other",
+    "publisher_keywords": ["viveport", "htc corporation"],
+    "ignore_names": ["viveport", "vive software"]
+  },
+  {
+    "id": "curseforge",
+    "name": "CurseForge",
+    "short": "CF",
+    "color": "#f97316",
+    "group": "other",
+    "publisher_keywords": ["curseforge"],
+    "ignore_names": ["curseforge"]
+  },
+  {
+    "id": "modrinth",
+    "name": "Modrinth",
+    "short": "MR",
+    "color": "#22c55e",
+    "group": "other",
+    "publisher_keywords": ["modrinth"],
+    "ignore_names": ["modrinth app"]
+  },
+  {
+    "id": "prism",
+    "name": "Prism Launcher",
+    "short": "PR",
+    "color": "#34d399",
+    "group": "other",
+    "publisher_keywords": ["prism launcher"],
+    "ignore_names": ["prism launcher"]
+  },
+  {
+    "id": "retroarch",
+    "name": "RetroArch",
+    "short": "RA",
+    "color": "#94a3b8",
+    "group": "other",
+    "publisher_keywords": ["libretro"],
+    "ignore_names": ["retroarch"]
+  },
+  {
+    "id": "bluestacks",
+    "name": "BlueStacks",
+    "short": "BS",
+    "color": "#38bdf8",
+    "group": "other",
+    "publisher_keywords": ["bluestacks"],
+    "ignore_names": ["bluestacks", "bluestacks services"]
+  },
+  {
+    "id": "mumu",
+    "name": "MuMuPlayer",
+    "short": "MM",
+    "color": "#818cf8",
+    "group": "other",
+    "publisher_keywords": ["mumuplayer"],
+    "ignore_names": ["mumuplayer"]
+  },
+  {
+    "id": "ldplayer",
+    "name": "LDPlayer",
+    "short": "LD",
+    "color": "#facc15",
+    "group": "other",
+    "publisher_keywords": ["ldplayer"],
+    "ignore_names": ["ldplayer"]
+  },
+  {
+    "id": "heroic",
+    "name": "Heroic Games",
+    "short": "HG",
+    "color": "#38bdf8",
+    "group": "other",
+    "publisher_keywords": ["heroic games"],
+    "ignore_names": ["heroic games launcher"]
+  }
+]

@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GameHub</title>
+  <link rel="stylesheet" href="styles/themes.css" />
+  <link rel="stylesheet" href="styles/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" id="brand-logo"></div>
+        <div class="brand-text">
+          <span class="brand-title">GameHub</span>
+          <span class="brand-sub" id="total-count-label">Carregando...</span>
+        </div>
+      </div>
+
+      <nav class="nav-section">
+        <div class="nav-heading">Biblioteca</div>
+        <button class="nav-item active" data-filter="all">
+          <span class="nav-icon" data-ui-icon="grid"></span>
+          <span class="nav-label">Todos os Jogos</span>
+          <span class="nav-badge" id="count-all">0</span>
+        </button>
+        <button class="nav-item" data-filter="favorites">
+          <span class="nav-icon" data-ui-icon="star"></span>
+          <span class="nav-label">Favoritos</span>
+          <span class="nav-badge" id="count-favorites">0</span>
+        </button>
+        <button class="nav-item" data-filter="recent">
+          <span class="nav-icon" data-ui-icon="clock"></span>
+          <span class="nav-label">Recentes</span>
+          <span class="nav-badge" id="count-recent">0</span>
+        </button>
+      </nav>
+
+      <nav class="nav-section nav-stores">
+        <div class="nav-heading">Lojas & Origens</div>
+        <div id="dynamic-stores-list" class="dynamic-stores-list"></div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn-add-external" id="btn-open-add-modal">
+          <span class="btn-icon" data-store-icon="external"></span>
+          <span>Adicionar Externo</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <!-- Top Toolbar -->
+      <header class="topbar">
+        <div class="search-box">
+          <span class="search-icon" data-ui-icon="search"></span>
+          <input
+            type="text"
+            id="search-input"
+            placeholder="Buscar jogos por nome ou loja... (Ctrl+K)"
+            autocomplete="off"
+          />
+          <button class="search-clear hidden" id="search-clear" title="Limpar busca">×</button>
+        </div>
+
+        <div class="toolbar-controls">
+          <!-- Sort Select -->
+          <div class="control-group">
+            <select id="sort-select" class="select-control" title="Ordenar jogos">
+              <option value="title">A – Z</option>
+              <option value="playtime">Mais Jogados (Horas)</option>
+              <option value="last_played">Jogados Recentemente</option>
+              <option value="store">Por Loja</option>
+              <option value="size">Tamanho em Disco</option>
+            </select>
+          </div>
+
+          <!-- Grid Columns Selector (shown in grid mode) -->
+          <div class="control-group segmented" id="columns-control" title="Colunas na grade">
+            <button class="seg-btn active" data-cols="auto">Auto</button>
+            <button class="seg-btn" data-cols="4">4</button>
+            <button class="seg-btn" data-cols="5">5</button>
+            <button class="seg-btn" data-cols="6">6</button>
+          </div>
+
+          <!-- View Mode Switcher: Grid vs List -->
+          <div class="control-group segmented" id="view-mode-control">
+            <button class="seg-btn active" data-view="grid" title="Visualização em Grade">
+              <span data-ui-icon="grid"></span>
+            </button>
+            <button class="seg-btn" data-view="list" title="Visualização em Lista">
+              <span data-ui-icon="list"></span>
+            </button>
+          </div>
+
+          <!-- Theme Switcher -->
+          <div class="theme-wrapper">
+            <button class="icon-btn" id="btn-theme-toggle" title="Trocar Tema">
+              <span data-ui-icon="palette"></span>
+            </button>
+            <div class="theme-popover hidden" id="theme-popover">
+              <div class="popover-title">Temas do GameHub</div>
+              <div class="theme-grid" id="theme-grid"></div>
+            </div>
+          </div>
+
+          <!-- Settings -->
+          <button class="icon-btn" id="btn-settings" title="Configurações">
+            <span data-ui-icon="settings"></span>
+          </button>
+
+          <!-- Refresh Library -->
+          <button class="icon-btn" id="btn-refresh" title="Reescanear jogos instalados">
+            <span data-ui-icon="refresh"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Update Available Banner (shown automatically when a newer GitHub Release exists!) -->
+      <div class="update-banner hidden" id="update-banner">
+        <div class="update-banner-left">
+          <span class="update-icon" data-ui-icon="download"></span>
+          <div class="update-text">
+            <strong id="update-banner-title">Nova versão disponível!</strong>
+            <span id="update-banner-sub">Baixe e instale automaticamente mantendo todos os seus jogos e capas.</span>
+          </div>
+        </div>
+        <div class="update-banner-actions">
+          <button type="button" class="btn-primary btn-sm" id="btn-install-update">Atualizar Agora</button>
+          <button type="button" class="btn-ghost btn-sm" id="btn-dismiss-update" title="Dispensar">Depois</button>
+        </div>
+      </div>
+
+      <!-- Section Header -->
+      <div class="library-header">
+        <div>
+          <h1 class="view-title" id="current-view-title">Todos os Jogos</h1>
+          <p class="view-meta" id="current-view-meta">Escaneando lojas instaladas...</p>
+        </div>
+        <div class="header-status-pills">
+          <button class="active-session-pill hidden" id="active-session-pill" title="Ver jogo em execução"></button>
+          <div class="scan-pill" id="scan-pill">Rust Scanner</div>
+        </div>
+      </div>
+
+      <!-- Library Content Container -->
+      <section class="library-scroll" id="library-scroll">
+        <div class="games-container view-grid" id="games-container"></div>
+
+        <!-- Empty State -->
+        <div class="empty-state hidden" id="empty-state">
+          <div class="empty-icon" id="empty-icon"></div>
+          <h2 id="empty-title">Nenhum jogo encontrado</h2>
+          <p id="empty-desc">Tente ajustar o filtro ou adicione um jogo externo manualmente.</p>
+          <button class="btn-primary" id="btn-empty-add">Adicionar Jogo Externo</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Game Detail Drawer -->
+  <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
+  <aside class="detail-drawer hidden" id="detail-drawer">
+    <button class="drawer-close" id="btn-drawer-close" title="Fechar">×</button>
+    <div class="drawer-hero" id="drawer-hero">
+      <div class="drawer-hero-overlay"></div>
+      <div class="drawer-store-pill" id="drawer-store-pill"></div>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-title-row">
+        <h2 id="drawer-title">Título do Jogo</h2>
+        <button class="icon-btn" id="btn-drawer-fav" title="Favoritar"></button>
+      </div>
+
+      <div class="drawer-running-banner hidden" id="drawer-running-banner">
+        <span class="running-dot"></span>
+        <span>Em execução · Sessão atual: <strong id="drawer-session-timer">00:00:00</strong></span>
+      </div>
+
+      <div class="drawer-actions">
+        <button class="btn-play-large" id="btn-drawer-play">
+          <span data-ui-icon="play"></span>
+          <span>Jogar Agora</span>
+        </button>
+        <button class="btn-secondary" id="btn-drawer-folder" title="Abrir pasta de instalação">
+          <span data-ui-icon="folder"></span>
+        </button>
+        <button class="btn-secondary" id="btn-drawer-online-cover" title="Buscar capa online">
+          <span data-ui-icon="globe"></span>
+        </button>
+        <button class="btn-secondary" id="btn-drawer-store" title="Abrir jogo no launcher oficial da loja">
+          <span data-ui-icon="externalLink"></span>
+        </button>
+      </div>
+
+      <div class="drawer-stats">
+        <div class="stat-box">
+          <span class="stat-label">Origem</span>
+          <span class="stat-value" id="drawer-stat-store">—</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Tempo Jogado</span>
+          <span class="stat-value" id="drawer-stat-playtime">Não jogado</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Execuções</span>
+          <span class="stat-value" id="drawer-stat-plays">0</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Tamanho</span>
+          <span class="stat-value" id="drawer-stat-size">—</span>
+        </div>
+      </div>
+
+      <div class="drawer-info-block">
+        <div class="info-label">Inicializador Ativo</div>
+        <div class="info-path" id="drawer-launch-info">—</div>
+      </div>
+
+      <div class="drawer-info-block">
+        <div class="info-label">Caminho de Instalação</div>
+        <div class="info-path" id="drawer-path">—</div>
+      </div>
+
+      <div class="drawer-info-block hidden" id="drawer-notes-block">
+        <div class="info-label">Notas</div>
+        <div class="info-notes" id="drawer-notes"></div>
+      </div>
+
+      <!-- Universal Edit Launcher Actions (available for ALL games!) -->
+      <div class="drawer-manual-actions" id="drawer-edit-actions">
+        <button class="btn-secondary full-width" id="btn-drawer-edit">
+          <span data-ui-icon="edit"></span>
+          <span>Editar Inicializador</span>
+        </button>
+        <button class="btn-secondary" id="btn-drawer-store-page" title="Abrir jogo no launcher oficial da loja">
+          <span data-ui-icon="externalLink"></span>
+          <span>Abrir no Launcher</span>
+        </button>
+        <button class="btn-danger hidden" id="btn-drawer-delete" title="Remover jogo externo">
+          <span data-ui-icon="trash"></span>
+          <span>Remover</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Unified Edit Launcher / Add External Game Modal -->
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal-card modal-editor" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon" id="modal-store-icon"></span>
+          <div>
+            <h2 id="modal-title">Editar Inicializador</h2>
+            <p class="modal-subtitle" id="modal-subtitle">Personalize nome, executável e capa do jogo</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-modal-close">×</button>
+      </div>
+
+      <form id="custom-game-form" class="modal-form">
+        <input type="hidden" id="form-game-id" />
+        <input type="hidden" id="form-mode" value="add-external" />
+
+        <div class="editor-grid">
+          <!-- Left Column: Cover Art Manager -->
+          <div class="editor-cover-col">
+            <div class="cover-preview-box" id="form-cover-preview-box">
+              <div class="cover-preview-empty" id="form-cover-empty">
+                <span data-ui-icon="image"></span>
+                <span>Sem capa</span>
+              </div>
+              <img id="form-cover-preview" alt="Prévia da capa" />
+            </div>
+            <div class="cover-source-tag" id="form-cover-source">Capa padrão da loja</div>
+
+            <div class="cover-action-stack">
+              <button type="button" class="btn-primary btn-sm full-width" id="btn-open-online-cover">
+                <span data-ui-icon="globe"></span>
+                <span>Buscar Online</span>
+              </button>
+              <button type="button" class="btn-secondary btn-sm full-width" id="btn-pick-cover">
+                <span data-ui-icon="image"></span>
+                <span>Adicionar Local</span>
+              </button>
+              <button type="button" class="btn-ghost btn-sm full-width hidden" id="btn-reset-cover">
+                <span data-ui-icon="reset"></span>
+                <span id="btn-reset-cover-label">Restaurar Padrão</span>
+              </button>
+            </div>
+            <input type="hidden" id="form-cover" />
+          </div>
+
+          <!-- Right Column: Metadata & Launcher -->
+          <div class="editor-fields-col">
+            <label class="field">
+              <span>Nome do Jogo *</span>
+              <input type="text" id="form-title" required placeholder="Ex: Hollow Knight: Silksong, Cyberpunk 2077..." />
+            </label>
+
+            <label class="field hidden" id="form-store-field">
+              <span>Loja / Launcher</span>
+              <select id="form-store"></select>
+              <small class="field-hint">
+                Escolha "Externo (Pirata)" ou vincule a qualquer um dos 50 launchers (ex.: Rockstar Games, GOG, Battle.net).
+              </small>
+            </label>
+
+            <div class="default-launcher-banner hidden" id="form-default-launcher-box">
+              <div class="banner-top">
+                <span class="banner-label">Inicializador Padrão da Loja</span>
+                <button type="button" class="btn-link hidden" id="btn-reset-launch">Usar padrão</button>
+              </div>
+              <code id="form-default-launcher-text">—</code>
+            </div>
+
+            <label class="field">
+              <span id="form-exe-label">Executável (.exe) *</span>
+              <div class="input-with-btn">
+                <input type="text" id="form-exe" placeholder="C:\Jogos\MeuJogo\jogo.exe" />
+                <button type="button" class="btn-browse" id="btn-pick-exe">Procurar</button>
+              </div>
+              <small class="field-hint hidden" id="form-exe-hint">
+                Deixe em branco para iniciar pelo launcher oficial da loja.
+              </small>
+            </label>
+
+            <label class="field">
+              <span>Argumentos de Inicialização (opcional)</span>
+              <input type="text" id="form-args" placeholder="Ex: -fullscreen -dx12" />
+            </label>
+
+            <label class="field">
+              <span>Notas (opcional)</span>
+              <textarea id="form-notes" rows="2" placeholder="Versão, mods instalados, observações..."></textarea>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btn-modal-cancel">Cancelar</button>
+          <button type="submit" class="btn-primary" id="btn-modal-save">Salvar Alterações</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Online Cover Search & Download Modal -->
+  <div class="modal-backdrop hidden" id="cover-search-backdrop">
+    <div class="modal-card modal-covers" role="dialog" aria-modal="true" aria-labelledby="cover-search-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon accent-tint" data-ui-icon="globe"></span>
+          <div>
+            <h2 id="cover-search-title">Buscar Capa Online</h2>
+            <p class="modal-subtitle">Capas baixadas são salvas localmente em AppData\GameHub\Covers</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-cover-search-close">×</button>
+      </div>
+
+      <div class="cover-search-toolbar">
+        <form id="cover-search-form" class="cover-search-bar">
+          <input
+            type="text"
+            id="cover-search-input"
+            placeholder="Digite o nome do jogo para buscar capas..."
+            autocomplete="off"
+          />
+          <button type="submit" class="btn-primary" id="btn-cover-search-submit">Buscar</button>
+        </form>
+
+        <div class="source-chips" id="cover-source-chips">
+          <button type="button" class="chip active" data-source="all">Todos os Sites</button>
+          <button type="button" class="chip" data-source="steam">Steam</button>
+          <button type="button" class="chip" data-source="gog">GOG</button>
+          <button type="button" class="chip" data-source="xbox">Xbox Store</button>
+          <button type="button" class="chip" data-source="multistore">Ubisoft / Multi-Store</button>
+        </div>
+      </div>
+
+      <div class="cover-results-area" id="cover-results-area">
+        <div class="cover-results-status hidden" id="cover-results-status">Buscando capas...</div>
+        <div class="cover-results-grid" id="cover-results-grid"></div>
+      </div>
+
+      <div class="cover-direct-url-bar">
+        <input
+          type="url"
+          id="cover-direct-url"
+          placeholder="Ou cole a URL direta de uma imagem (.jpg, .png, .webp) de qualquer site..."
+        />
+        <button type="button" class="btn-secondary" id="btn-cover-direct-download">Baixar URL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal (Tray & Close Behavior) -->
+  <div class="modal-backdrop hidden" id="settings-backdrop">
+    <div class="modal-card modal-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon accent-tint" data-ui-icon="settings"></span>
+          <div>
+            <h2 id="settings-title">Configurações</h2>
+            <p class="modal-subtitle">Comportamento da janela e bandeja do sistema (Tray)</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-settings-close">×</button>
+      </div>
+
+      <div class="settings-body">
+        <div class="settings-section-title">Inicialização com o Windows</div>
+        <div class="settings-toggle-group">
+          <label class="toggle-row" for="toggle-start-windows">
+            <div class="toggle-row-text">
+              <div class="radio-card-title">Iniciar o GameHub junto com o Windows</div>
+              <div class="radio-card-desc">Registra na inicialização do seu usuário (sem precisar de Administrador).</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" id="toggle-start-windows" />
+          </label>
+
+          <label class="toggle-row sub-toggle" id="row-start-minimized" for="toggle-start-minimized">
+            <div class="toggle-row-text">
+              <div class="radio-card-title">Iniciar minimizado na bandeja (Tray)</div>
+              <div class="radio-card-desc">Quando desmarcado, abre a janela principal do GameHub ao ligar o PC.</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" id="toggle-start-minimized" />
+          </label>
+        </div>
+
+        <div class="settings-divider"></div>
+
+        <div class="settings-section-title">Ao fechar o GameHub (botão X)</div>
+        <div class="settings-radio-group">
+          <label class="radio-card" id="radio-card-tray">
+            <input type="radio" name="close_behavior" value="tray" />
+            <div class="radio-card-content">
+              <div class="radio-card-title">Minimizar para a bandeja (Tray) ao fechar <span class="badge-default">Padrão</span></div>
+              <div class="radio-card-desc">
+                Estilo Discord: ao fechar a janela ou iniciar qualquer jogo, o GameHub vai para a bandeja do Windows para continuar monitorando processos e horas jogadas. Para encerrar de vez, use o clique direito no ícone da bandeja.
+              </div>
+            </div>
+          </label>
+
+          <label class="radio-card" id="radio-card-exit">
+            <input type="radio" name="close_behavior" value="exit" />
+            <div class="radio-card-content">
+              <div class="radio-card-title">Encerrar processo ao fechar</div>
+              <div class="radio-card-desc">Fecha o GameHub completamente ao clicar no botão X da janela.</div>
+            </div>
+          </label>
+        </div>
+
+        <div class="settings-divider"></div>
+
+        <div class="settings-section-title">Atualizações (GitHub Releases)</div>
+        <div class="update-settings-box">
+          <div>
+            <div class="radio-card-title" id="settings-version-label">GameHub v0.1.0</div>
+            <div class="radio-card-desc" id="settings-update-status">Verifica automaticamente novas versões ao abrir.</div>
+          </div>
+          <button type="button" class="btn-secondary btn-sm" id="btn-check-update">
+            <span data-ui-icon="refresh"></span>
+            <span>Verificar Agora</span>
+          </button>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-primary" id="btn-settings-done">Concluir</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Desktop Context Menu -->
+  <div class="context-menu hidden" id="context-menu" role="menu"></div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

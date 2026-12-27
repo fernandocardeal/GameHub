@@ -1,0 +1,260 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+fn default_external_store() -> String {
+    "external".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LauncherDef {
+    pub id: String,
+    pub name: String,
+    pub short: String,
+    pub color: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub publisher_keywords: Vec<String>,
+    #[serde(default)]
+    pub ignore_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LaunchMethod {
+    Uri {
+        uri: String,
+    },
+    Executable {
+        path: String,
+        args: Vec<String>,
+        working_dir: Option<String>,
+    },
+    XboxApp {
+        aumid: String,
+    },
+}
+
+impl LaunchMethod {
+    pub fn describe(&self) -> String {
+        match self {
+            LaunchMethod::Uri { uri } => uri.clone(),
+            LaunchMethod::XboxApp { aumid } => format!("shell:AppsFolder\\{}", aumid),
+            LaunchMethod::Executable { path, args, .. } => {
+                if args.is_empty() {
+                    path.clone()
+                } else {
+                    format!("{} {}", path, args.join(" "))
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Game {
+    pub id: String,
+    pub title: String,
+    pub default_title: String,
+    pub store: String,
+    pub install_dir: Option<String>,
+    pub launch: LaunchMethod,
+    pub default_launch_label: String,
+    pub custom_launch_exe: Option<String>,
+    pub custom_launch_args: String,
+    pub has_custom_launch: bool,
+    pub cover_path: Option<String>,
+    pub default_cover_path: Option<String>,
+    pub has_custom_cover: bool,
+    pub hero_path: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub is_manual: bool,
+    pub is_favorite: bool,
+    pub play_count: u32,
+    pub last_played: Option<u64>,
+    pub playtime_seconds: u64,
+    pub playtime_source: String,
+    pub is_running: bool,
+    pub session_started_at: Option<u64>,
+    pub store_url: Option<String>,
+    pub notes: Option<String>,
+}
+
+impl Game {
+    pub fn new_detected(
+        id: String,
+        title: String,
+        store: impl Into<String>,
+        install_dir: Option<String>,
+        launch: LaunchMethod,
+        cover_path: Option<String>,
+        hero_path: Option<String>,
+        size_bytes: Option<u64>,
+    ) -> Self {
+        let default_launch_label = launch.describe();
+        Self {
+            id,
+            default_title: title.clone(),
+            title,
+            store: store.into(),
+            install_dir,
+            launch,
+            default_launch_label,
+            custom_launch_exe: None,
+            custom_launch_args: String::new(),
+            has_custom_launch: false,
+            default_cover_path: cover_path.clone(),
+            cover_path,
+            has_custom_cover: false,
+            hero_path,
+            size_bytes,
+            is_manual: false,
+            is_favorite: false,
+            play_count: 0,
+            last_played: None,
+            playtime_seconds: 0,
+            playtime_source: "gamehub".to_string(),
+            is_running: false,
+            session_started_at: None,
+            store_url: None,
+            notes: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomGameRecord {
+    pub id: String,
+    pub title: String,
+    #[serde(default = "default_external_store")]
+    pub store: String,
+    pub exe_path: String,
+    #[serde(default)]
+    pub args: String,
+    pub working_dir: Option<String>,
+    pub cover_path: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomGameInput {
+    pub id: Option<String>,
+    pub title: String,
+    pub store: Option<String>,
+    pub exe_path: String,
+    #[serde(default)]
+    pub args: String,
+    pub working_dir: Option<String>,
+    pub cover_path: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameOverrideInput {
+    pub game_id: String,
+    pub title: Option<String>,
+    pub store: Option<String>,
+    pub launch_exe: Option<String>,
+    #[serde(default)]
+    pub launch_args: String,
+    pub cover_path: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GameUserMeta {
+    #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
+    pub play_count: u32,
+    pub last_played: Option<u64>,
+    pub custom_cover_path: Option<String>,
+    pub custom_title: Option<String>,
+    pub custom_launch_exe: Option<String>,
+    #[serde(default)]
+    pub custom_launch_args: String,
+    pub custom_working_dir: Option<String>,
+    pub custom_notes: Option<String>,
+    pub cached_size_bytes: Option<u64>,
+    pub cached_size_dir: Option<String>,
+    #[serde(default)]
+    pub tracked_playtime_seconds: u64,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaytimeUpdateEvent {
+    pub game_id: String,
+    pub is_running: bool,
+    pub session_started_at: Option<u64>,
+    pub playtime_seconds: u64,
+    pub play_count: u32,
+    pub last_played: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoverCandidate {
+    pub title: String,
+    pub source: String,
+    pub kind: String,
+    pub preview_url: String,
+    pub download_url: String,
+    pub aspect: String,
+}
+
+fn default_close_behavior() -> String {
+    "tray".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub theme: String,
+    pub view_mode: String,
+    pub grid_columns: String,
+    pub card_size: String,
+    pub sort_by: String,
+    pub show_store_badges: bool,
+    #[serde(default = "default_close_behavior")]
+    pub close_behavior: String,
+    #[serde(default)]
+    pub start_with_windows: bool,
+    #[serde(default)]
+    pub start_minimized: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: "obsidian".to_string(),
+            view_mode: "grid".to_string(),
+            grid_columns: "auto".to_string(),
+            card_size: "medium".to_string(),
+            sort_by: "title".to_string(),
+            show_store_badges: true,
+            close_behavior: default_close_behavior(),
+            start_with_windows: false,
+            start_minimized: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PersistedData {
+    #[serde(default)]
+    pub settings: AppSettings,
+    #[serde(default)]
+    pub custom_games: Vec<CustomGameRecord>,
+    #[serde(default)]
+    pub game_meta: HashMap<String, GameUserMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibrarySnapshot {
+    pub games: Vec<Game>,
+    pub launchers: Vec<LauncherDef>,
+    pub settings: AppSettings,
+    pub store_counts: HashMap<String, usize>,
+    pub scan_duration_ms: u64,
+    pub covers_dir: String,
+}

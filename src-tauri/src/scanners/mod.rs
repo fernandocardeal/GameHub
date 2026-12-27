@@ -1,0 +1,302 @@
+pub mod catalog_scanner;
+pub mod ea;
+pub mod epic;
+pub mod gog;
+pub mod riot;
+pub mod rockstar;
+pub mod steam;
+pub mod ubisoft;
+pub mod xbox;
+
+use crate::catalog;
+use crate::launcher::split_args;
+use crate::models::{Game, LaunchMethod, LibrarySnapshot, PersistedData};
+use crate::storage;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::Instant;
+
+pub fn build_library(
+    state: &PersistedData,
+    running_sessions: &HashMap<String, u64>,
+) -> LibrarySnapshot {
+    let started = Instant::now();
+
+    let mut all_games: Vec<Game> = Vec::new();
+    let mut seen_install_dirs: HashSet<String> = HashSet::new();
+
+    // Order matters: dedicated store scanners first, then unified 50-launcher catalog scanner
+    let scanned_batches = [
+        steam::scan_steam(),
+        epic::scan_epic(),
+        xbox::scan_xbox(),
+        ubisoft::scan_ubisoft(),
+        ea::scan_ea(),
+        rockstar::scan_rockstar(),
+        gog::scan_gog(),
+        riot::scan_riot(),
+        catalog_scanner::scan_catalog_launchers(),
+    ];
+
+    for batch in scanned_batches {
+        for game in batch {
+            if let Some(dir) = &game.install_dir {
+                let norm = normalize_path(dir);
+                if !norm.is_empty() && !seen_install_dirs.insert(norm) {
+                    continue;
+                }
+            }
+            all_games.push(game);
+        }
+    }
+
+    // Add manually configured games (assigned to "external" Pirate Flag OR any of the 50 launchers!)
+    for custom in &state.custom_games {
+        let install_dir = custom.working_dir.clone().or_else(|| {
+            Path::new(&custom.exe_path)
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+        });
+
+        let launch = LaunchMethod::Executable {
+            path: custom.exe_path.clone(),
+            args: split_args(&custom.args),
+            working_dir: custom.working_dir.clone(),
+        };
+
+        let store_id = if custom.store.trim().is_empty() {
+            "external".to_string()
+        } else {
+            custom.store.trim().to_ascii_lowercase()
+        };
+
+        all_games.push(Game {
+            id: custom.id.clone(),
+            default_title: custom.title.clone(),
+            title: custom.title.clone(),
+            store: store_id,
+            install_dir,
+            default_launch_label: launch.describe(),
+            launch,
+            custom_launch_exe: Some(custom.exe_path.clone()),
+            custom_launch_args: custom.args.clone(),
+            has_custom_launch: false,
+            default_cover_path: None,
+            cover_path: custom.cover_path.clone(),
+            has_custom_cover: custom.cover_path.is_some(),
+            hero_path: None,
+            size_bytes: None,
+            is_manual: true,
+            is_favorite: false,
+            play_count: 0,
+            last_played: None,
+            playtime_seconds: 0,
+            playtime_source: "gamehub".to_string(),
+            is_running: false,
+            session_started_at: None,
+            store_url: None,
+            notes: custom.notes.clone(),
+        });
+    }
+
+    // Apply user metadata, cached sizes, playtime, store URLs & launcher overrides to EVERY game
+    for game in &mut all_games {
+        if let Some(&started_at) = running_sessions.get(&game.id) {
+            game.is_running = true;
+            game.session_started_at = Some(started_at);
+        }
+        if game.store_url.is_none() {
+            game.store_url = Some(resolve_fallback_store_url(&game.store, &game.default_title));
+        }
+
+        if let Some(meta) = state.game_meta.get(&game.id) {
+            game.is_favorite = meta.is_favorite;
+            game.play_count = meta.play_count;
+            if let Some(meta_lp) = meta.last_played {
+                if game.last_played.map(|store_lp| meta_lp > store_lp).unwrap_or(true) {
+                    game.last_played = Some(meta_lp);
+                }
+            }
+
+            // Use GameHub tracked playtime for games without native store playtime (External, Ubisoft, Xbox, etc.)
+            if game.playtime_source == "gamehub" || game.playtime_seconds == 0 {
+                if meta.tracked_playtime_seconds > 0 {
+                    game.playtime_seconds = meta.tracked_playtime_seconds;
+                    game.playtime_source = "gamehub".to_string();
+                }
+            }
+
+            // Apply cached disk size when store scanner didn't provide one
+            if game.size_bytes.is_none() {
+                if let (Some(cached_sz), Some(cached_dir), Some(cur_dir)) = (
+                    meta.cached_size_bytes,
+                    meta.cached_size_dir.as_deref(),
+                    game.install_dir.as_deref(),
+                ) {
+                    if normalize_path(cached_dir) == normalize_path(cur_dir) {
+                        game.size_bytes = Some(cached_sz);
+                    }
+                }
+            }
+
+            if !game.is_manual {
+                if let Some(custom_title) = &meta.custom_title {
+                    if !custom_title.trim().is_empty() {
+                        game.title = custom_title.clone();
+                    }
+                }
+                if let Some(custom_exe) = &meta.custom_launch_exe {
+                    if !custom_exe.trim().is_empty() {
+                        game.launch = LaunchMethod::Executable {
+                            path: custom_exe.clone(),
+                            args: split_args(&meta.custom_launch_args),
+                            working_dir: meta.custom_working_dir.clone(),
+                        };
+                        game.custom_launch_exe = Some(custom_exe.clone());
+                        game.custom_launch_args = meta.custom_launch_args.clone();
+                        game.has_custom_launch = true;
+                    }
+                }
+                if let Some(notes) = &meta.custom_notes {
+                    if !notes.trim().is_empty() {
+                        game.notes = Some(notes.clone());
+                    }
+                }
+            }
+
+            if let Some(custom_cover) = &meta.custom_cover_path {
+                if Path::new(custom_cover).is_file() {
+                    game.cover_path = Some(custom_cover.clone());
+                    game.has_custom_cover = true;
+                }
+            }
+        }
+    }
+
+    all_games.sort_by(|a, b| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()));
+
+    let mut store_counts: HashMap<String, usize> = HashMap::new();
+    for g in &all_games {
+        *store_counts.entry(g.store.clone()).or_insert(0) += 1;
+    }
+
+    LibrarySnapshot {
+        games: all_games,
+        launchers: catalog::launchers().to_vec(),
+        settings: state.settings.clone(),
+        store_counts,
+        scan_duration_ms: started.elapsed().as_millis() as u64,
+        covers_dir: storage::covers_dir().to_string_lossy().to_string(),
+    }
+}
+
+fn normalize_path(path: &str) -> String {
+    path.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn url_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push_str("%20"),
+            byte => out.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    out
+}
+
+fn resolve_fallback_store_url(store: &str, title: &str) -> String {
+    let q = url_encode_query(title);
+    match store.to_ascii_lowercase().as_str() {
+        "steam" => "steam://store/".to_string(),
+        "epic" => "com.epicgames.launcher://store".to_string(),
+        "xbox" => format!("ms-windows-store://search/?query={}", q),
+        "ubisoft" => "uplay://open/store".to_string(),
+        "ea" => "origin2://library/open".to_string(),
+        "rockstar" => "rockstar://".to_string(),
+        "gog" => "goggalaxy://".to_string(),
+        "battlenet" => "battlenet://".to_string(),
+        "riot" => {
+            let lower = title.to_ascii_lowercase();
+            if lower.contains("valorant") {
+                "https://playvalorant.com/".to_string()
+            } else if lower.contains("league") {
+                "https://www.leagueoflegends.com/".to_string()
+            } else {
+                "https://www.riotgames.com/".to_string()
+            }
+        }
+        "amazon" => "https://gaming.amazon.com/".to_string(),
+        "itch" => format!("https://itch.io/search?q={}", q),
+        "humble" => format!("https://www.humblebundle.com/store/search?search={}", q),
+        "playstation" => format!("https://store.playstation.com/search/{}", q),
+        "roblox" => "https://www.roblox.com/discover".to_string(),
+        "hoyoverse" => "https://www.hoyoverse.com/".to_string(),
+        "wargaming" => "https://wargaming.net/games/".to_string(),
+        "minecraft" => "https://www.minecraft.net/".to_string(),
+        "googleplay" => format!("https://play.google.com/store/search?q={}&c=apps", q),
+        "meta" => format!("https://www.meta.com/experiences/search/?q={}", q),
+        _ => format!("steam://openurl/https://store.steampowered.com/search/?term={}", q),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sizer;
+
+    #[test]
+    fn catalog_has_50_launchers() {
+        let list = catalog::launchers();
+        println!("Catálogo embutido: {} launchers", list.len());
+        assert_eq!(list.len(), 50);
+    }
+
+    #[test]
+    fn scans_local_games_and_computes_missing_sizes() {
+        let state = PersistedData::default();
+        let snapshot = build_library(&state, &HashMap::new());
+        println!(
+            "GameHub Scanner: {} jogos encontrados em {} ms",
+            snapshot.games.len(),
+            snapshot.scan_duration_ms
+        );
+
+        let missing: Vec<(String, String)> = snapshot
+            .games
+            .iter()
+            .filter(|g| g.size_bytes.is_none())
+            .filter_map(|g| g.install_dir.clone().map(|d| (g.id.clone(), d)))
+            .collect();
+
+        let computed = sizer::compute_batch_sizes(missing);
+        for g in &snapshot.games {
+            let sz = g.size_bytes.or_else(|| computed.get(&g.id).copied());
+            println!(
+                "  [{}] {} | cover={} | size_mb={:?} | playtime={:.1}h ({})",
+                g.store,
+                g.title,
+                g.cover_path.is_some(),
+                sz.map(|b| b / (1024 * 1024)),
+                (g.playtime_seconds as f64) / 3600.0,
+                g.playtime_source
+            );
+        }
+        assert!(snapshot.scan_duration_ms < 10_000);
+        assert!(
+            !computed.is_empty(),
+            "Deve calcular o tamanho real de jogos como Xbox/Ubisoft"
+        );
+        let has_native_playtime = snapshot.games.iter().any(|g| g.playtime_seconds > 0);
+        assert!(
+            has_native_playtime,
+            "Deve ler horas jogadas nativas da Steam / Epic v2"
+        );
+    }
+}
