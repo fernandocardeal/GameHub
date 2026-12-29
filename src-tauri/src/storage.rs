@@ -1,21 +1,130 @@
 use crate::catalog;
 use crate::models::{
-    AppSettings, CustomGameInput, CustomGameRecord, GameOverrideInput, GameUserMeta, PersistedData,
+    AppSettings, CustomGameInput, CustomGameRecord, GameOverrideInput, GameUserMeta,
+    PersistedData, PlaySessionRecord, StorageLocationInfo,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use winreg::enums::HKEY_CURRENT_USER;
+use winreg::RegKey;
+
+const STORAGE_CONFIG_FILE: &str = "storage_config.json";
+const STATE_FILE_NAME: &str = "gamehub_state.json";
+const ONEDRIVE_SUBFOLDER: &str = "GameHubData";
+const VALID_STATUSES: &[&str] = &["", "playing", "completed", "coop", "paused", "backlog"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StorageBootstrapConfig {
+    mode: String, // "auto" | "onedrive" | "roaming"
+}
+
+impl Default for StorageBootstrapConfig {
+    fn default() -> Self {
+        Self {
+            mode: "auto".to_string(),
+        }
+    }
+}
+
+pub fn roaming_data_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return PathBuf::from(appdata).join("GameHub");
+    }
+    PathBuf::from(".gamehub_data")
+}
+
+pub fn detect_onedrive_root() -> Option<PathBuf> {
+    for env_key in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Ok(val) = std::env::var(env_key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                if p.is_dir() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+
+    if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\OneDrive")
+    {
+        if let Ok(folder) = hkcu.get_value::<String, _>("UserFolder") {
+            let p = PathBuf::from(folder.trim());
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+
+    None
+}
+
+pub fn onedrive_data_dir() -> Option<PathBuf> {
+    detect_onedrive_root().map(|root| root.join(ONEDRIVE_SUBFOLDER))
+}
+
+fn read_bootstrap_mode() -> String {
+    let cfg_path = roaming_data_dir().join(STORAGE_CONFIG_FILE);
+    if let Ok(raw) = fs::read_to_string(&cfg_path) {
+        if let Ok(cfg) = serde_json::from_str::<StorageBootstrapConfig>(&raw) {
+            let m = cfg.mode.trim().to_ascii_lowercase();
+            if matches!(m.as_str(), "auto" | "onedrive" | "roaming") {
+                return m;
+            }
+        }
+    }
+    "auto".to_string()
+}
+
+fn write_bootstrap_mode(mode: &str) -> Result<(), String> {
+    let dir = roaming_data_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Falha ao preparar pasta Roaming: {}", e))?;
+    let cfg_path = dir.join(STORAGE_CONFIG_FILE);
+    let cfg = StorageBootstrapConfig {
+        mode: mode.to_string(),
+    };
+    let json = serde_json::to_string_pretty(&cfg)
+        .map_err(|e| format!("Falha ao serializar config de armazenamento: {}", e))?;
+    fs::write(&cfg_path, json)
+        .map_err(|e| format!("Falha ao salvar {}: {}", cfg_path.display(), e))
+}
+
+fn resolve_active_dir_no_create() -> (PathBuf, bool, String) {
+    let mode = read_bootstrap_mode();
+    let roaming = roaming_data_dir();
+
+    if mode == "roaming" {
+        return (roaming, false, mode);
+    }
+
+    if let Some(od_dir) = onedrive_data_dir() {
+        return (od_dir, true, mode);
+    }
+
+    (roaming, false, mode)
+}
+
+pub fn get_storage_info() -> StorageLocationInfo {
+    let (active, using_onedrive, mode) = resolve_active_dir_no_create();
+    let roaming = roaming_data_dir();
+    let od = onedrive_data_dir();
+    StorageLocationInfo {
+        active_dir: active.to_string_lossy().to_string(),
+        roaming_dir: roaming.to_string_lossy().to_string(),
+        onedrive_dir: od.as_ref().map(|p| p.to_string_lossy().to_string()),
+        onedrive_available: od.is_some(),
+        using_onedrive,
+        storage_mode: mode,
+    }
+}
 
 pub fn data_dir() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let dir = PathBuf::from(appdata).join("GameHub");
-        let _ = fs::create_dir_all(&dir);
-        return dir;
-    }
-    let fallback = PathBuf::from(".gamehub_data");
-    let _ = fs::create_dir_all(&fallback);
-    fallback
+    let (dir, _, _) = resolve_active_dir_no_create();
+    let _ = fs::create_dir_all(&dir);
+    dir
 }
 
 pub fn covers_dir() -> PathBuf {
@@ -24,25 +133,176 @@ pub fn covers_dir() -> PathBuf {
     dir
 }
 
-fn state_file_path() -> PathBuf {
-    data_dir().join("gamehub_state.json")
+pub fn covers_dir_no_create() -> PathBuf {
+    let (dir, _, _) = resolve_active_dir_no_create();
+    dir.join("Covers")
 }
 
-pub fn load_state() -> PersistedData {
-    let path = state_file_path();
-    if let Ok(raw) = fs::read_to_string(&path) {
-        if let Ok(parsed) = serde_json::from_str::<PersistedData>(&raw) {
-            return parsed;
+fn state_file_path_in(dir: &Path) -> PathBuf {
+    dir.join(STATE_FILE_NAME)
+}
+
+fn state_file_path() -> PathBuf {
+    state_file_path_in(&data_dir())
+}
+
+/// Resolves a stored cover path cleanly across machines / OneDrive / ZIP restores.
+/// If the exact path does not exist, looks up the same filename inside the active Covers directory.
+pub fn resolve_portable_cover_path(stored: &str) -> Option<String> {
+    let trimmed = stored.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let p = Path::new(trimmed);
+    if p.is_file() {
+        return Some(trimmed.to_string());
+    }
+    if let Some(fname) = p.file_name() {
+        let candidate = covers_dir().join(fname);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+        // Also check legacy Roaming\GameHub\Covers just in case
+        let legacy = roaming_data_dir().join("Covers").join(fname);
+        if legacy.is_file() {
+            return Some(legacy.to_string_lossy().to_string());
         }
     }
-    PersistedData::default()
+    None
+}
+
+/// Copies gamehub_state.json and Covers/* from `src_dir` to `dst_dir` without deleting `src_dir`.
+pub fn copy_data_directory_contents(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
+    if src_dir == dst_dir {
+        return Ok(());
+    }
+    fs::create_dir_all(dst_dir)
+        .map_err(|e| format!("Falha ao criar pasta {}: {}", dst_dir.display(), e))?;
+
+    let src_covers = src_dir.join("Covers");
+    let dst_covers = dst_dir.join("Covers");
+    if src_covers.is_dir() {
+        fs::create_dir_all(&dst_covers)
+            .map_err(|e| format!("Falha ao criar pasta de capas: {}", e))?;
+        if let Ok(entries) = fs::read_dir(&src_covers) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    if let Some(name) = path.file_name() {
+                        let dest_file = dst_covers.join(name);
+                        let _ = fs::copy(&path, &dest_file);
+                    }
+                }
+            }
+        }
+    }
+
+    let src_state = state_file_path_in(src_dir);
+    if src_state.is_file() {
+        if let Ok(raw) = fs::read_to_string(&src_state) {
+            if let Ok(mut parsed) = serde_json::from_str::<PersistedData>(&raw) {
+                remap_covers_to_dir(&mut parsed, &dst_covers);
+                let json = serde_json::to_string_pretty(&parsed)
+                    .map_err(|e| format!("Falha ao serializar estado migrado: {}", e))?;
+                fs::write(state_file_path_in(dst_dir), json)
+                    .map_err(|e| format!("Falha ao gravar estado migrado: {}", e))?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn remap_covers_to_dir(state: &mut PersistedData, target_covers_dir: &Path) {
+    let remap_one = |opt: &mut Option<String>| {
+        if let Some(path_str) = opt.clone() {
+            let p = Path::new(&path_str);
+            if let Some(fname) = p.file_name() {
+                let candidate = target_covers_dir.join(fname);
+                if candidate.is_file() {
+                    *opt = Some(candidate.to_string_lossy().to_string());
+                }
+            }
+        }
+    };
+
+    for custom in &mut state.custom_games {
+        remap_one(&mut custom.cover_path);
+    }
+    for meta in state.game_meta.values_mut() {
+        remap_one(&mut meta.custom_cover_path);
+    }
+}
+
+/// Initializes active storage (auto-migrating from Roaming to OneDrive on first launch if OneDrive exists)
+/// and loads persisted state.
+pub fn load_state() -> PersistedData {
+    let (active_dir, using_onedrive, mode) = resolve_active_dir_no_create();
+    let _ = fs::create_dir_all(&active_dir);
+    let _ = fs::create_dir_all(active_dir.join("Covers"));
+
+    let active_state_file = state_file_path_in(&active_dir);
+    let roaming_dir = roaming_data_dir();
+    let roaming_state_file = state_file_path_in(&roaming_dir);
+
+    // Seamless first-time migration from Roaming -> OneDrive without removing Roaming backup
+    if using_onedrive && !active_state_file.is_file() && roaming_state_file.is_file() {
+        let _ = copy_data_directory_contents(&roaming_dir, &active_dir);
+    }
+
+    let mut loaded = if let Ok(raw) = fs::read_to_string(&active_state_file) {
+        serde_json::from_str::<PersistedData>(&raw).unwrap_or_default()
+    } else if roaming_state_file.is_file() {
+        fs::read_to_string(&roaming_state_file)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<PersistedData>(&raw).ok())
+            .unwrap_or_default()
+    } else {
+        PersistedData::default()
+    };
+
+    loaded.settings.storage_mode = mode;
+    loaded
 }
 
 pub fn save_state(state: &PersistedData) -> Result<(), String> {
     let path = state_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
     let json = serde_json::to_string_pretty(state)
         .map_err(|e| format!("Falha ao serializar estado: {}", e))?;
     fs::write(&path, json).map_err(|e| format!("Falha ao salvar {}: {}", path.display(), e))
+}
+
+pub fn switch_storage_mode(
+    state: &mut PersistedData,
+    new_mode: &str,
+) -> Result<StorageLocationInfo, String> {
+    let normalized = new_mode.trim().to_ascii_lowercase();
+    if !matches!(normalized.as_str(), "auto" | "onedrive" | "roaming") {
+        return Err("Modo de armazenamento inválido.".to_string());
+    }
+    if normalized == "onedrive" && onedrive_data_dir().is_none() {
+        return Err("Pasta do OneDrive não encontrada neste PC.".to_string());
+    }
+
+    let old_dir = data_dir();
+    // Save current state before migrating
+    save_state(state)?;
+
+    write_bootstrap_mode(&normalized)?;
+    state.settings.storage_mode = normalized;
+
+    let new_dir = data_dir();
+    if old_dir != new_dir {
+        copy_data_directory_contents(&old_dir, &new_dir)?;
+        let new_covers = new_dir.join("Covers");
+        remap_covers_to_dir(state, &new_covers);
+    }
+
+    save_state(state)?;
+    Ok(get_storage_info())
 }
 
 pub fn now_unix_secs() -> u64 {
@@ -84,7 +344,7 @@ pub fn upsert_custom_game(
         _ => {
             let ts = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis())
+                .map(|d| d.as_nanos())
                 .unwrap_or(0);
             format!("manual:{}", ts)
         }
@@ -120,7 +380,6 @@ pub fn upsert_custom_game(
 
     if let Some(meta) = state.game_meta.get_mut(&id) {
         meta.custom_cover_path = cover_path;
-        // Invalidate cached size if working dir changed
         if meta.cached_size_dir != record.working_dir {
             meta.cached_size_bytes = None;
             meta.cached_size_dir = None;
@@ -228,6 +487,113 @@ pub fn toggle_favorite(state: &mut PersistedData, game_id: &str) -> Result<bool,
     Ok(new_val)
 }
 
+pub fn toggle_hidden(state: &mut PersistedData, game_id: &str) -> Result<bool, String> {
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    meta.hidden = !meta.hidden;
+    let new_val = meta.hidden;
+    save_state(state)?;
+    Ok(new_val)
+}
+
+pub fn set_game_status(
+    state: &mut PersistedData,
+    game_id: &str,
+    status: &str,
+) -> Result<String, String> {
+    let clean = status.trim().to_ascii_lowercase();
+    if !VALID_STATUSES.contains(&clean.as_str()) {
+        return Err("Status inválido.".to_string());
+    }
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    meta.status = clean.clone();
+    save_state(state)?;
+    Ok(clean)
+}
+
+pub fn set_game_tags(
+    state: &mut PersistedData,
+    game_id: &str,
+    tags: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut clean: Vec<String> = Vec::new();
+    for raw in tags {
+        let t = raw.trim().to_string();
+        if !t.is_empty() && !clean.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+            if !state
+                .custom_collections
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(&t))
+            {
+                state.custom_collections.push(t.clone());
+            }
+            clean.push(t);
+        }
+    }
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    meta.tags = clean.clone();
+    save_state(state)?;
+    Ok(clean)
+}
+
+pub fn create_collection(state: &mut PersistedData, name: &str) -> Result<Vec<String>, String> {
+    let clean = name.trim().to_string();
+    if clean.is_empty() {
+        return Err("Informe um nome para a coleção.".to_string());
+    }
+    if clean.len() > 40 {
+        return Err("Nome da coleção muito longo (máximo 40 caracteres).".to_string());
+    }
+    if !state
+        .custom_collections
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case(&clean))
+    {
+        state.custom_collections.push(clean);
+        save_state(state)?;
+    }
+    Ok(state.custom_collections.clone())
+}
+
+pub fn delete_collection(state: &mut PersistedData, name: &str) -> Result<Vec<String>, String> {
+    let clean = name.trim();
+    state
+        .custom_collections
+        .retain(|c| !c.eq_ignore_ascii_case(clean));
+    for meta in state.game_meta.values_mut() {
+        meta.tags.retain(|t| !t.eq_ignore_ascii_case(clean));
+    }
+    save_state(state)?;
+    Ok(state.custom_collections.clone())
+}
+
+pub fn add_portable_folder(state: &mut PersistedData, folder: &str) -> Result<Vec<String>, String> {
+    let clean = folder.trim().trim_end_matches(['\\', '/']).to_string();
+    if clean.is_empty() || !Path::new(&clean).is_dir() {
+        return Err("Selecione uma pasta válida no computador.".to_string());
+    }
+    if !state
+        .portable_folders
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case(&clean))
+    {
+        state.portable_folders.push(clean);
+        save_state(state)?;
+    }
+    Ok(state.portable_folders.clone())
+}
+
+pub fn remove_portable_folder(
+    state: &mut PersistedData,
+    folder: &str,
+) -> Result<Vec<String>, String> {
+    let clean = folder.trim().trim_end_matches(['\\', '/']);
+    state
+        .portable_folders
+        .retain(|f| !f.eq_ignore_ascii_case(clean));
+    save_state(state)?;
+    Ok(state.portable_folders.clone())
+}
+
 pub fn record_launch(state: &mut PersistedData, game_id: &str) -> Result<GameUserMeta, String> {
     let meta = state.game_meta.entry(game_id.to_string()).or_default();
     meta.play_count = meta.play_count.saturating_add(1);
@@ -235,6 +601,28 @@ pub fn record_launch(state: &mut PersistedData, game_id: &str) -> Result<GameUse
     let cloned = meta.clone();
     save_state(state)?;
     Ok(cloned)
+}
+
+pub fn record_play_session(
+    state: &mut PersistedData,
+    game_id: &str,
+    started_at: u64,
+    duration_seconds: u64,
+) -> Result<(), String> {
+    if duration_seconds < 15 {
+        return Ok(());
+    }
+    state.play_sessions.push(PlaySessionRecord {
+        game_id: game_id.to_string(),
+        started_at,
+        duration_seconds,
+    });
+    // Keep up to the most recent 1000 sessions so the JSON stays tiny and fast
+    if state.play_sessions.len() > 1000 {
+        let excess = state.play_sessions.len() - 1000;
+        state.play_sessions.drain(0..excess);
+    }
+    save_state(state)
 }
 
 pub fn add_tracked_playtime(

@@ -1,6 +1,6 @@
 [package]
 name = "gamehub"
-version = "0.1.0"
+version = "0.2.0"
 description = "GameHub — Unified Game Launcher built with Rust and Tauri v2"
 authors = ["GameHub"]
 edition = "2021"
@@ -19,7 +19,8 @@ serde_json = "1"
 base64 = "0.22"
 rfd = "0.15"
 winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 
 [profile.release]
 panic = "abort"

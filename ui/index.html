@@ -36,6 +36,23 @@
           <span class="nav-label">Recentes</span>
           <span class="nav-badge" id="count-recent">0</span>
         </button>
+        <button class="nav-item" data-filter="stats">
+          <span class="nav-icon" data-ui-icon="chart"></span>
+          <span class="nav-label">Estatísticas</span>
+        </button>
+        <button class="nav-item hidden" id="nav-hidden-item" data-filter="hidden">
+          <span class="nav-icon" data-ui-icon="eyeOff"></span>
+          <span class="nav-label">Ocultos</span>
+          <span class="nav-badge" id="count-hidden">0</span>
+        </button>
+      </nav>
+
+      <nav class="nav-section nav-collections">
+        <div class="nav-heading-row">
+          <div class="nav-heading">Coleções & Status</div>
+          <button class="nav-mini-btn" id="btn-new-collection" title="Criar nova coleção">+</button>
+        </div>
+        <div id="dynamic-collections-list" class="dynamic-stores-list"></div>
       </nav>
 
       <nav class="nav-section nav-stores">
@@ -47,6 +64,9 @@
         <button class="btn-add-external" id="btn-open-add-modal">
           <span class="btn-icon" data-store-icon="external"></span>
           <span>Adicionar Externo</span>
+        </button>
+        <button class="btn-portable-scan" id="btn-open-portable-modal" title="Escanear pastas de jogos portáteis">
+          <span data-ui-icon="folderSearch"></span>
         </button>
       </div>
     </aside>
@@ -60,13 +80,19 @@
           <input
             type="text"
             id="search-input"
-            placeholder="Buscar jogos por nome ou loja... (Ctrl+K)"
+            placeholder="Buscar jogos por nome, loja ou tag... (Ctrl+K)"
             autocomplete="off"
           />
           <button class="search-clear hidden" id="search-clear" title="Limpar busca">×</button>
         </div>
 
         <div class="toolbar-controls">
+          <!-- Random Roulette Button -->
+          <button class="btn-toolbar-action" id="btn-roulette" title="Roleta: O que jogar?">
+            <span data-ui-icon="dice"></span>
+            <span>O que jogar?</span>
+          </button>
+
           <!-- Sort Select -->
           <div class="control-group">
             <select id="sort-select" class="select-control" title="Ordenar jogos">
@@ -119,9 +145,9 @@
         </div>
       </header>
 
-      <!-- Update Available Banner (shown automatically when a newer GitHub Release exists!) -->
+      <!-- Update Available Banner (with Changelog preview!) -->
       <div class="update-banner hidden" id="update-banner">
-        <div class="update-banner-left">
+        <div class="update-banner-left" id="update-banner-info" title="Clique para ver as novidades da versão">
           <span class="update-icon" data-ui-icon="download"></span>
           <div class="update-text">
             <strong id="update-banner-title">Nova versão disponível!</strong>
@@ -129,6 +155,7 @@
           </div>
         </div>
         <div class="update-banner-actions">
+          <button type="button" class="btn-secondary btn-sm" id="btn-view-changelog">Ver Novidades</button>
           <button type="button" class="btn-primary btn-sm" id="btn-install-update">Atualizar Agora</button>
           <button type="button" class="btn-ghost btn-sm" id="btn-dismiss-update" title="Dispensar">Depois</button>
         </div>
@@ -141,6 +168,10 @@
           <p class="view-meta" id="current-view-meta">Escaneando lojas instaladas...</p>
         </div>
         <div class="header-status-pills">
+          <div class="gamepad-pill hidden" id="gamepad-pill" title="D-Pad/Analógico: Navegar · A: Abrir · X: Jogar · Y: Favoritar · LB/RB: Filtros · Start: Roleta">
+            <span data-ui-icon="gamepad"></span>
+            <span>Controle Ativo</span>
+          </div>
           <button class="active-session-pill hidden" id="active-session-pill" title="Ver jogo em execução"></button>
           <div class="scan-pill" id="scan-pill">Rust Scanner</div>
         </div>
@@ -149,6 +180,9 @@
       <!-- Library Content Container -->
       <section class="library-scroll" id="library-scroll">
         <div class="games-container view-grid" id="games-container"></div>
+
+        <!-- Statistics Dashboard View -->
+        <div class="stats-dashboard hidden" id="stats-dashboard"></div>
 
         <!-- Empty State -->
         <div class="empty-state hidden" id="empty-state">
@@ -196,6 +230,27 @@
         </button>
       </div>
 
+      <!-- Status Selector (Backlog / Progresso) -->
+      <div class="drawer-info-block">
+        <div class="info-label">Status de Progresso</div>
+        <div class="status-picker" id="drawer-status-picker">
+          <button type="button" class="status-chip" data-status="playing">Jogando</button>
+          <button type="button" class="status-chip" data-status="completed">Zerado</button>
+          <button type="button" class="status-chip" data-status="coop">Co-op</button>
+          <button type="button" class="status-chip" data-status="paused">Pausado</button>
+          <button type="button" class="status-chip" data-status="backlog">Backlog</button>
+        </div>
+      </div>
+
+      <!-- Collections / Tags -->
+      <div class="drawer-info-block">
+        <div class="info-label-row">
+          <div class="info-label">Coleções & Tags</div>
+          <button type="button" class="btn-link" id="btn-drawer-add-tag">+ Nova tag</button>
+        </div>
+        <div class="tags-picker" id="drawer-tags-picker"></div>
+      </div>
+
       <div class="drawer-stats">
         <div class="stat-box">
           <span class="stat-label">Origem</span>
@@ -230,7 +285,7 @@
         <div class="info-notes" id="drawer-notes"></div>
       </div>
 
-      <!-- Universal Edit Launcher Actions (available for ALL games!) -->
+      <!-- Universal Edit Launcher Actions -->
       <div class="drawer-manual-actions" id="drawer-edit-actions">
         <button class="btn-secondary full-width" id="btn-drawer-edit">
           <span data-ui-icon="edit"></span>
@@ -239,6 +294,10 @@
         <button class="btn-secondary" id="btn-drawer-store-page" title="Abrir jogo no launcher oficial da loja">
           <span data-ui-icon="externalLink"></span>
           <span>Abrir no Launcher</span>
+        </button>
+        <button class="btn-secondary" id="btn-drawer-hide" title="Ocultar ou restaurar jogo na biblioteca">
+          <span data-ui-icon="eyeOff"></span>
+          <span id="btn-drawer-hide-label">Ocultar</span>
         </button>
         <button class="btn-danger hidden" id="btn-drawer-delete" title="Remover jogo externo">
           <span data-ui-icon="trash"></span>
@@ -267,7 +326,6 @@
         <input type="hidden" id="form-mode" value="add-external" />
 
         <div class="editor-grid">
-          <!-- Left Column: Cover Art Manager -->
           <div class="editor-cover-col">
             <div class="cover-preview-box" id="form-cover-preview-box">
               <div class="cover-preview-empty" id="form-cover-empty">
@@ -295,7 +353,6 @@
             <input type="hidden" id="form-cover" />
           </div>
 
-          <!-- Right Column: Metadata & Launcher -->
           <div class="editor-fields-col">
             <label class="field">
               <span>Nome do Jogo *</span>
@@ -306,7 +363,7 @@
               <span>Loja / Launcher</span>
               <select id="form-store"></select>
               <small class="field-hint">
-                Escolha "Externo (Pirata)" ou vincule a qualquer um dos 50 launchers (ex.: Rockstar Games, GOG, Battle.net).
+                Escolha "Externo (Pirata)" ou vincule a qualquer um dos 50 launchers.
               </small>
             </label>
 
@@ -357,7 +414,7 @@
           <span class="modal-store-icon accent-tint" data-ui-icon="globe"></span>
           <div>
             <h2 id="cover-search-title">Buscar Capa Online</h2>
-            <p class="modal-subtitle">Capas baixadas são salvas localmente em AppData\GameHub\Covers</p>
+            <p class="modal-subtitle">Capas baixadas são salvas automaticamente na sua pasta de dados do GameHub</p>
           </div>
         </div>
         <button class="modal-close" id="btn-cover-search-close">×</button>
@@ -399,7 +456,170 @@
     </div>
   </div>
 
-  <!-- Settings Modal (Tray & Close Behavior) -->
+  <!-- Roulette "O que jogar?" Modal -->
+  <div class="modal-backdrop hidden" id="roulette-backdrop">
+    <div class="modal-card modal-roulette" role="dialog" aria-modal="true" aria-labelledby="roulette-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon accent-tint" data-ui-icon="dice"></span>
+          <div>
+            <h2 id="roulette-title">Roleta: O que jogar?</h2>
+            <p class="modal-subtitle">Escolha um filtro e deixe o GameHub sortear sua próxima jogatina</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-roulette-close">×</button>
+      </div>
+
+      <div class="roulette-body">
+        <div class="source-chips" id="roulette-pool-chips">
+          <button type="button" class="chip active" data-pool="all">Toda a Biblioteca</button>
+          <button type="button" class="chip" data-pool="current">Filtro Atual</button>
+          <button type="button" class="chip" data-pool="favorites">Apenas Favoritos</button>
+          <button type="button" class="chip" data-pool="unplayed">Backlog / Não Jogados</button>
+        </div>
+
+        <div class="roulette-stage" id="roulette-stage">
+          <div class="roulette-cover-wrap" id="roulette-cover-wrap">
+            <div class="roulette-cover-fallback" id="roulette-cover-fallback"></div>
+            <img id="roulette-cover-img" alt="" />
+          </div>
+          <div class="roulette-info">
+            <div class="roulette-store-badge" id="roulette-store-badge">Pronto para sortear</div>
+            <h3 class="roulette-game-name" id="roulette-game-name">Clique em Girar Roleta!</h3>
+            <p class="roulette-game-meta" id="roulette-game-meta">Escolha um filtro acima para começar.</p>
+          </div>
+        </div>
+
+        <div class="roulette-actions">
+          <button type="button" class="btn-primary" id="btn-roulette-spin">
+            <span data-ui-icon="dice"></span>
+            <span>Girar Roleta</span>
+          </button>
+          <button type="button" class="btn-secondary hidden" id="btn-roulette-play">
+            <span data-ui-icon="play"></span>
+            <span>Jogar Agora</span>
+          </button>
+          <button type="button" class="btn-secondary hidden" id="btn-roulette-details">
+            <span data-ui-icon="info"></span>
+            <span>Ver Detalhes</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Portable Games Folder Scanner Modal -->
+  <div class="modal-backdrop hidden" id="portable-backdrop">
+    <div class="modal-card modal-portable" role="dialog" aria-modal="true" aria-labelledby="portable-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon accent-tint" data-ui-icon="folderSearch"></span>
+          <div>
+            <h2 id="portable-title">Scanner de Jogos Portáteis</h2>
+            <p class="modal-subtitle">Cadastre pastas (ex.: D:\Jogos) para encontrar e importar jogos externos automaticamente</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-portable-close">×</button>
+      </div>
+
+      <div class="portable-body">
+        <div class="portable-folders-bar">
+          <div class="settings-section-title">Pastas Monitoradas</div>
+          <div class="portable-folders-actions">
+            <button type="button" class="btn-secondary btn-sm" id="btn-portable-add-folder">
+              <span data-ui-icon="plus"></span>
+              <span>Adicionar Pasta</span>
+            </button>
+            <button type="button" class="btn-primary btn-sm" id="btn-portable-scan">
+              <span data-ui-icon="refresh"></span>
+              <span>Escanear Agora</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="portable-folders-list" id="portable-folders-list"></div>
+
+        <div class="settings-divider"></div>
+
+        <div class="portable-results-header">
+          <div class="settings-section-title" id="portable-results-title">Jogos Detectados</div>
+          <label class="portable-select-all hidden" id="portable-select-all-wrap">
+            <input type="checkbox" id="portable-select-all" checked />
+            <span>Selecionar todos</span>
+          </label>
+        </div>
+
+        <div class="portable-results-list" id="portable-results-list">
+          <div class="portable-empty">Adicione uma pasta acima e clique em "Escanear Agora".</div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btn-portable-cancel">Fechar</button>
+          <button type="button" class="btn-primary hidden" id="btn-portable-import">Importar Selecionados</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Collection Modal -->
+  <div class="modal-backdrop hidden" id="collection-backdrop">
+    <div class="modal-card modal-compact" role="dialog" aria-modal="true" aria-labelledby="collection-modal-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon accent-tint" data-ui-icon="tag"></span>
+          <div>
+            <h2 id="collection-modal-title">Nova Coleção / Tag</h2>
+            <p class="modal-subtitle">Organize sua biblioteca do seu jeito</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-collection-close">×</button>
+      </div>
+      <form id="collection-form" class="modal-form">
+        <label class="field">
+          <span>Nome da Coleção</span>
+          <input type="text" id="collection-name-input" maxlength="40" required placeholder="Ex: Co-op com Amigos, RPGs, Para Zerar..." />
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btn-collection-cancel">Cancelar</button>
+          <button type="submit" class="btn-primary">Criar Coleção</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Changelog / Update Release Notes Modal -->
+  <div class="modal-backdrop hidden" id="changelog-backdrop">
+    <div class="modal-card modal-changelog" role="dialog" aria-modal="true" aria-labelledby="changelog-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon accent-tint" data-ui-icon="sparkles"></span>
+          <div>
+            <h2 id="changelog-title">Novidades da Atualização</h2>
+            <p class="modal-subtitle" id="changelog-subtitle">Notas oficiais da Release no GitHub</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-changelog-close">×</button>
+      </div>
+
+      <div class="changelog-body" id="changelog-body"></div>
+
+      <div class="changelog-footer">
+        <button type="button" class="btn-secondary" id="btn-changelog-github">
+          <span data-ui-icon="externalLink"></span>
+          <span>Abrir no GitHub</span>
+        </button>
+        <div class="changelog-footer-right">
+          <button type="button" class="btn-secondary" id="btn-changelog-later">Depois</button>
+          <button type="button" class="btn-primary" id="btn-changelog-install">
+            <span data-ui-icon="download"></span>
+            <span>Atualizar Agora</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal (Tabbed: Geral / Armazenamento & Backup / Discord / Atualizações) -->
   <div class="modal-backdrop hidden" id="settings-backdrop">
     <div class="modal-card modal-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="modal-header">
@@ -407,66 +627,181 @@
           <span class="modal-store-icon accent-tint" data-ui-icon="settings"></span>
           <div>
             <h2 id="settings-title">Configurações</h2>
-            <p class="modal-subtitle">Comportamento da janela e bandeja do sistema (Tray)</p>
+            <p class="modal-subtitle">Inicialização, OneDrive, Backup, Discord Rich Presence e Atualizações</p>
           </div>
         </div>
         <button class="modal-close" id="btn-settings-close">×</button>
       </div>
 
+      <div class="settings-tabs" id="settings-tabs">
+        <button type="button" class="settings-tab active" data-tab="general">Geral</button>
+        <button type="button" class="settings-tab" data-tab="storage">Dados & Backup</button>
+        <button type="button" class="settings-tab" data-tab="discord">Discord RPC</button>
+        <button type="button" class="settings-tab" data-tab="updates">Atualizações</button>
+      </div>
+
       <div class="settings-body">
-        <div class="settings-section-title">Inicialização com o Windows</div>
-        <div class="settings-toggle-group">
-          <label class="toggle-row" for="toggle-start-windows">
-            <div class="toggle-row-text">
-              <div class="radio-card-title">Iniciar o GameHub junto com o Windows</div>
-              <div class="radio-card-desc">Registra na inicialização do seu usuário (sem precisar de Administrador).</div>
-            </div>
-            <input type="checkbox" class="toggle-switch" id="toggle-start-windows" />
-          </label>
-
-          <label class="toggle-row sub-toggle" id="row-start-minimized" for="toggle-start-minimized">
-            <div class="toggle-row-text">
-              <div class="radio-card-title">Iniciar minimizado na bandeja (Tray)</div>
-              <div class="radio-card-desc">Quando desmarcado, abre a janela principal do GameHub ao ligar o PC.</div>
-            </div>
-            <input type="checkbox" class="toggle-switch" id="toggle-start-minimized" />
-          </label>
-        </div>
-
-        <div class="settings-divider"></div>
-
-        <div class="settings-section-title">Ao fechar o GameHub (botão X)</div>
-        <div class="settings-radio-group">
-          <label class="radio-card" id="radio-card-tray">
-            <input type="radio" name="close_behavior" value="tray" />
-            <div class="radio-card-content">
-              <div class="radio-card-title">Minimizar para a bandeja (Tray) ao fechar <span class="badge-default">Padrão</span></div>
-              <div class="radio-card-desc">
-                Estilo Discord: ao fechar a janela ou iniciar qualquer jogo, o GameHub vai para a bandeja do Windows para continuar monitorando processos e horas jogadas. Para encerrar de vez, use o clique direito no ícone da bandeja.
+        <!-- TAB 1: GENERAL -->
+        <div class="settings-pane" data-pane="general">
+          <div class="settings-section-title">Inicialização com o Windows</div>
+          <div class="settings-toggle-group">
+            <label class="toggle-row" for="toggle-start-windows">
+              <div class="toggle-row-text">
+                <div class="radio-card-title">Iniciar o GameHub junto com o Windows</div>
+                <div class="radio-card-desc">Registra na inicialização do seu usuário (sem precisar de Administrador).</div>
               </div>
-            </div>
-          </label>
+              <input type="checkbox" class="toggle-switch" id="toggle-start-windows" />
+            </label>
 
-          <label class="radio-card" id="radio-card-exit">
-            <input type="radio" name="close_behavior" value="exit" />
-            <div class="radio-card-content">
-              <div class="radio-card-title">Encerrar processo ao fechar</div>
-              <div class="radio-card-desc">Fecha o GameHub completamente ao clicar no botão X da janela.</div>
+            <label class="toggle-row sub-toggle" id="row-start-minimized" for="toggle-start-minimized">
+              <div class="toggle-row-text">
+                <div class="radio-card-title">Iniciar minimizado na bandeja (Tray)</div>
+                <div class="radio-card-desc">Quando desmarcado, abre a janela principal do GameHub ao ligar o PC.</div>
+              </div>
+              <input type="checkbox" class="toggle-switch" id="toggle-start-minimized" />
+            </label>
+          </div>
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-section-title">Ao fechar o GameHub (botão X)</div>
+          <div class="settings-radio-group">
+            <label class="radio-card" id="radio-card-tray">
+              <input type="radio" name="close_behavior" value="tray" />
+              <div class="radio-card-content">
+                <div class="radio-card-title">Minimizar para a bandeja (Tray) ao fechar <span class="badge-default">Padrão</span></div>
+                <div class="radio-card-desc">
+                  Estilo Discord: ao fechar ou abrir um jogo, vai para a bandeja para monitorar horas jogadas, Discord RPC e oferecer acesso rápido aos recentes.
+                </div>
+              </div>
+            </label>
+
+            <label class="radio-card" id="radio-card-exit">
+              <input type="radio" name="close_behavior" value="exit" />
+              <div class="radio-card-content">
+                <div class="radio-card-title">Encerrar processo ao fechar</div>
+                <div class="radio-card-desc">Fecha o GameHub completamente ao clicar no botão X da janela.</div>
+              </div>
+            </label>
+          </div>
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-section-title">Pastas de Jogos Portáteis</div>
+          <div class="update-settings-box">
+            <div>
+              <div class="radio-card-title" id="settings-portable-summary">Nenhuma pasta configurada</div>
+              <div class="radio-card-desc">Escaneie pastas como D:\Jogos para importar jogos externos em lote.</div>
             </div>
-          </label>
+            <button type="button" class="btn-secondary btn-sm" id="btn-settings-open-portable">
+              <span data-ui-icon="folderSearch"></span>
+              <span>Gerenciar Pastas</span>
+            </button>
+          </div>
         </div>
 
-        <div class="settings-divider"></div>
-
-        <div class="settings-section-title">Atualizações (GitHub Releases)</div>
-        <div class="update-settings-box">
-          <div>
-            <div class="radio-card-title" id="settings-version-label">GameHub v0.1.0</div>
-            <div class="radio-card-desc" id="settings-update-status">Verifica automaticamente novas versões ao abrir.</div>
+        <!-- TAB 2: STORAGE (ONEDRIVE) & ZIP BACKUP -->
+        <div class="settings-pane hidden" data-pane="storage">
+          <div class="settings-section-title">Local de Salvamento dos Dados (OneDrive / Roaming)</div>
+          <div class="storage-status-card" id="storage-status-card">
+            <div class="storage-status-top">
+              <span class="storage-badge" id="storage-active-badge">Detectando...</span>
+              <button type="button" class="btn-link" id="btn-open-data-folder">Abrir Pasta</button>
+            </div>
+            <code class="storage-path-code" id="storage-active-path">—</code>
+            <p class="radio-card-desc" id="storage-active-desc">
+              Quando o OneDrive está presente no Windows, o GameHub sincroniza automaticamente gamehub_state.json e suas capas em OneDrive\GameHubData. Caso contrário, salva em AppData\Roaming\GameHub.
+            </p>
           </div>
-          <button type="button" class="btn-secondary btn-sm" id="btn-check-update">
-            <span data-ui-icon="refresh"></span>
-            <span>Verificar Agora</span>
+
+          <div class="settings-radio-group">
+            <label class="radio-card" id="radio-storage-auto">
+              <input type="radio" name="storage_mode" value="auto" />
+              <div class="radio-card-content">
+                <div class="radio-card-title">Automático: OneDrive quando disponível <span class="badge-default">Recomendado</span></div>
+                <div class="radio-card-desc" id="storage-onedrive-hint">Usa OneDrive\GameHubData se encontrado; senão mantém em AppData\Roaming\GameHub.</div>
+              </div>
+            </label>
+
+            <label class="radio-card" id="radio-storage-roaming">
+              <input type="radio" name="storage_mode" value="roaming" />
+              <div class="radio-card-content">
+                <div class="radio-card-title">Sempre Local (AppData\Roaming\GameHub)</div>
+                <div class="radio-card-desc">Mantém os dados apenas localmente neste PC, sem sincronizar via OneDrive.</div>
+              </div>
+            </label>
+          </div>
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-section-title">Backup & Restauração em 1 Clique (.zip)</div>
+          <div class="backup-actions-row">
+            <button type="button" class="btn-primary full-width" id="btn-export-backup">
+              <span data-ui-icon="download"></span>
+              <span>Exportar Backup (.zip)</span>
+            </button>
+            <button type="button" class="btn-secondary full-width" id="btn-import-backup">
+              <span data-ui-icon="upload"></span>
+              <span>Restaurar Backup (.zip)</span>
+            </button>
+          </div>
+          <p class="radio-card-desc">
+            O arquivo .zip inclui todas as suas configurações, jogos externos, coleções, horas monitoradas e todas as capas salvas.
+          </p>
+        </div>
+
+        <!-- TAB 3: DISCORD RICH PRESENCE -->
+        <div class="settings-pane hidden" data-pane="discord">
+          <div class="settings-section-title">Discord Rich Presence</div>
+          <label class="toggle-row" for="toggle-discord-rpc">
+            <div class="toggle-row-text">
+              <div class="radio-card-title">Exibir jogo em execução no perfil do Discord</div>
+              <div class="radio-card-desc">Mostra o título do jogo, loja e tempo da sessão — inclusive para jogos externos/piratas!</div>
+            </div>
+            <input type="checkbox" class="toggle-switch" id="toggle-discord-rpc" />
+          </label>
+
+          <div class="discord-status-box" id="discord-status-box">
+            <span class="discord-dot" id="discord-dot"></span>
+            <span id="discord-status-text">Verificando conexão com o Discord...</span>
+          </div>
+
+          <label class="field">
+            <span>Discord Application ID</span>
+            <div class="input-with-btn">
+              <input type="text" id="input-discord-app-id" placeholder="Ex: 1234567890123456789" />
+              <button type="button" class="btn-secondary" id="btn-test-discord">Testar</button>
+            </div>
+            <small class="field-hint">
+              Para exibir "GameHub" no seu perfil, crie um app gratuito (30s) no Portal de Desenvolvedores do Discord e cole o Application ID acima.
+            </small>
+          </label>
+
+          <div class="discord-help-row">
+            <button type="button" class="btn-secondary btn-sm" id="btn-open-discord-portal">
+              <span data-ui-icon="externalLink"></span>
+              <span>Abrir Discord Developer Portal</span>
+            </button>
+            <button type="button" class="btn-primary btn-sm" id="btn-save-discord-id">Salvar App ID</button>
+          </div>
+        </div>
+
+        <!-- TAB 4: UPDATES -->
+        <div class="settings-pane hidden" data-pane="updates">
+          <div class="settings-section-title">Atualizações (GitHub Releases)</div>
+          <div class="update-settings-box">
+            <div>
+              <div class="radio-card-title" id="settings-version-label">GameHub v0.2.0</div>
+              <div class="radio-card-desc" id="settings-update-status">Verifica automaticamente novas versões ao abrir.</div>
+            </div>
+            <button type="button" class="btn-secondary btn-sm" id="btn-check-update">
+              <span data-ui-icon="refresh"></span>
+              <span>Verificar Agora</span>
+            </button>
+          </div>
+          <button type="button" class="btn-secondary btn-sm hidden" id="btn-settings-view-changelog">
+            <span data-ui-icon="sparkles"></span>
+            <span>Ver Novidades da Nova Versão</span>
           </button>
         </div>
 

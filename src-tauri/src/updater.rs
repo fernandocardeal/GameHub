@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const USER_AGENT: &str = "GameHubLauncher/0.1 (Windows Desktop Updater)";
+const USER_AGENT: &str = "GameHubLauncher/0.2 (Windows Desktop Updater)";
 
 pub const GITHUB_OWNER: &str = "fernandocardeal";
 pub const GITHUB_REPO: &str = "GameHub";
@@ -18,6 +18,7 @@ pub struct UpdateInfo {
     pub update_available: bool,
     pub release_notes: String,
     pub release_url: String,
+    pub published_at: Option<String>,
     pub installer_url: Option<String>,
     pub installer_name: Option<String>,
 }
@@ -27,6 +28,7 @@ struct GithubRelease {
     tag_name: Option<String>,
     body: Option<String>,
     html_url: Option<String>,
+    published_at: Option<String>,
     #[serde(default)]
     assets: Vec<GithubAsset>,
 }
@@ -114,6 +116,7 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
                 GITHUB_OWNER, GITHUB_REPO
             )
         }),
+        published_at: release.published_at,
         installer_url,
         installer_name,
     })

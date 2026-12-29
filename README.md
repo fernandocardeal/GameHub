@@ -5,15 +5,19 @@ Launcher unificado de jogos para Windows desenvolvido em **Rust + Tauri v2** (se
 ## Principais Recursos
 
 - **Catálogo embutido com 50 lojas e launchers:** detecção automática em Rust para **Steam**, **Epic Games (v1 e v2)**, **Xbox / Microsoft Store**, **Ubisoft Connect**, **EA App**, **Rockstar Games**, **GOG Galaxy**, **Riot Games**, **Battle.net**, **Roblox** e mais de 40 outras plataformas.
-- **Sidebar dinâmica:** exibe apenas as lojas que realmente possuem jogos instalados ou cadastrados.
-- **Jogos externos e vínculo manual:** adicione qualquer executável com badge de **bandeira pirata** ou vincule manualmente a qualquer um dos 50 launchers.
-- **Editor de inicializador universal:** personalize nome, executável/argumentos, notas e capas em qualquer jogo.
-- **Gestor de capas (Padrão, Local e Busca Online):** busca ao vivo na Steam, GOG, Xbox Store e Multi-Store, salvando as imagens offline em `%APPDATA%\GameHub\Covers\`.
-- **Horas jogadas + monitor contínuo em `hh:mm:ss`:** lê horas nativas da **Steam** e **Epic Games v2**, monitora sessões em tempo real (inclusive de jogos externos ou abertos por fora do GameHub) e permite encerrar a execução direto pelo app.
-- **Bandeja do Sistema (Tray) e inicialização com o Windows:** modo Tray estilo Discord como padrão (com instância única), minimização automática ao iniciar um jogo e opção de iniciar com o Windows (janela aberta ou direto no Tray via `--minimized`).
-- **Abrir no launcher oficial:** botão no painel e no menu de contexto para abrir o jogo diretamente no cliente nativo da loja.
-- **Visualização e temas:** Grade responsiva (`Auto`, `4`, `5`, `6` colunas), Lista, 6 temas integrados e menu de contexto nativo personalizado.
-- **Atualizações automáticas via GitHub Releases:** verifica novas versões ao abrir e baixa/executa o instalador oficial mantendo todas as configurações, capas e histórico de horas intactos.
+- **Organização completa da biblioteca:**
+  - **Ocultar jogos:** esconda ferramentas da Steam, betas ou jogos indesejados e restaure quando quiser pela aba **Ocultos**.
+  - **Coleções personalizadas e Status (Backlog):** crie tags próprias e marque jogos como *Jogando*, *Zerado*, *Co-op*, *Pausado* ou *Backlog*.
+  - **Sidebar dinâmica:** exibe apenas lojas, status e coleções relevantes.
+- **Jogos externos & Scanner de Pastas Portáteis:** adicione jogos manualmente (badge de **bandeira pirata** ou vinculados a qualquer um dos 50 launchers) ou cadastre pastas (ex.: `D:\Jogos`) para encontrar e importar jogos portáteis em lote.
+- **Roleta "O que jogar?":** sorteio animado filtrável por biblioteca inteira, filtro atual, favoritos ou backlog/não jogados.
+- **Navegação por Controle (Gamepad):** suporte nativo para controles de Xbox, PlayStation e XInput (D-Pad/Analógico, `A`, `X`, `Y`, `B`, `LB/RB`, `Start`).
+- **Painel de Estatísticas:** total de horas jogadas, Top 5 mais jogados, histórico semanal de sessões, distribuição por loja e espaço ocupado por disco (`C:\`, `D:\`, etc.).
+- **Discord Rich Presence:** exibe no perfil do Discord o jogo em execução (inclusive jogos externos) com o tempo da sessão.
+- **Bandeja do Sistema (Tray) com Acesso Rápido:** clique direito no ícone da bandeja para abrir os **5 jogos mais recentes** ou parar um jogo rodando sem precisar abrir a janela principal; instância única estilo Discord e inicialização com o Windows (`--minimized` opcional).
+- **Backup em 1 clique (.zip) & Sincronização OneDrive:** detecta automaticamente o **OneDrive** do usuário (`OneDrive\GameHubData`) — mantendo fallback automático em `%APPDATA%\GameHub` caso não exista — além de exportar/importar todo o estado + capas em um único `.zip`.
+- **Editor universal e Gestor de Capas Online:** personalize nome, executável/argumentos, notas e baixe capas da Steam, GOG, Xbox Store e Multi-Store.
+- **Auto-Updater com Changelog (GitHub Releases):** verifica novas versões ao abrir, exibe as novidades formatadas da Release e instala a atualização mantendo todos os dados intactos.
 
 ## Instalação (Windows 10/11 64-bit)
 

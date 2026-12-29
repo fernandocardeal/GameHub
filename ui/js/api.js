@@ -24,7 +24,21 @@ export const api = {
 
   openStorePage: (gameId) => getInvoke()("open_store_page", { gameId }),
 
+  openExternalUrl: (url) => getInvoke()("open_external_url", { url }),
+
   toggleFavorite: (gameId) => getInvoke()("toggle_favorite", { gameId }),
+
+  toggleHidden: (gameId) => getInvoke()("toggle_hidden", { gameId }),
+
+  setGameStatus: (gameId, status) =>
+    getInvoke()("set_game_status", { gameId, status }),
+
+  setGameTags: (gameId, tags) =>
+    getInvoke()("set_game_tags", { gameId, tags }),
+
+  createCollection: (name) => getInvoke()("create_collection", { name }),
+
+  deleteCollection: (name) => getInvoke()("delete_collection", { name }),
 
   saveCustomGame: (input) => getInvoke()("save_custom_game", { input }),
 
@@ -47,6 +61,33 @@ export const api = {
 
   pickImageFile: () => getInvoke()("pick_image_file"),
 
+  pickFolder: () => getInvoke()("pick_folder"),
+
+  addPortableFolder: (folder) => getInvoke()("add_portable_folder", { folder }),
+
+  removePortableFolder: (folder) => getInvoke()("remove_portable_folder", { folder }),
+
+  scanPortableFolders: () => getInvoke()("scan_portable_folders"),
+
+  importPortableGames: (items) => getInvoke()("import_portable_games", { items }),
+
+  getLibraryStats: (tzOffsetMinutes = new Date().getTimezoneOffset()) =>
+    getInvoke()("get_library_stats", { tzOffsetMinutes }),
+
+  getStorageInfo: () => getInvoke()("get_storage_info"),
+
+  setStorageMode: (mode) => getInvoke()("set_storage_mode", { mode }),
+
+  openDataFolder: () => getInvoke()("open_data_folder"),
+
+  exportBackupZip: () => getInvoke()("export_backup_zip"),
+
+  importBackupZip: () => getInvoke()("import_backup_zip"),
+
+  getDiscordStatus: () => getInvoke()("get_discord_status"),
+
+  testDiscordRpc: (appId) => getInvoke()("test_discord_rpc", { appId }),
+
   getAppVersion: () => getInvoke()("get_app_version"),
 
   checkForUpdate: () => getInvoke()("check_for_update"),
@@ -66,6 +107,10 @@ export const api = {
 
   invalidateCoverCache(path) {
     if (path) coverCache.delete(path);
+  },
+
+  clearCoverCache() {
+    coverCache.clear();
   },
 
   async loadCoverImage(path) {

@@ -1,26 +1,35 @@
 mod autostart;
+mod backup;
 mod catalog;
 mod covers;
+mod discord_rpc;
 mod launcher;
 mod media;
 mod models;
+mod portable;
 mod scanners;
 mod single_instance;
 mod sizer;
+mod stats;
 mod storage;
 mod tracker;
 mod updater;
 
+use backup::BackupSummary;
+use discord_rpc::DiscordRpcClient;
 use models::{
-    AppSettings, CoverCandidate, CustomGameInput, Game, GameOverrideInput, LibrarySnapshot,
-    PersistedData, PlaytimeUpdateEvent,
+    AppSettings, CoverCandidate, CustomGameInput, DiscordRpcStatus, Game, GameOverrideInput,
+    LibrarySnapshot, LibraryStatsSnapshot, PersistedData, PlaytimeUpdateEvent, PortableCandidate,
+    StorageLocationInfo,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+const TRAY_ID: &str = "gamehub-main-tray";
 
 #[derive(Debug, Clone)]
 pub struct ActiveSession {
@@ -38,6 +47,7 @@ pub struct AppState {
     persisted: Arc<Mutex<PersistedData>>,
     last_games: Arc<Mutex<Vec<Game>>>,
     active_sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
+    discord_rpc: Arc<Mutex<DiscordRpcClient>>,
 }
 
 fn running_start_map(sessions: &Mutex<HashMap<String, ActiveSession>>) -> HashMap<String, u64> {
@@ -51,11 +61,157 @@ fn running_start_map(sessions: &Mutex<HashMap<String, ActiveSession>>) -> HashMa
         .unwrap_or_default()
 }
 
+fn resolve_store_display_name(store_id: &str) -> String {
+    if store_id.eq_ignore_ascii_case("external") {
+        return "Externo".to_string();
+    }
+    catalog::launchers()
+        .iter()
+        .find(|l| l.id.eq_ignore_ascii_case(store_id))
+        .map(|l| l.name.clone())
+        .unwrap_or_else(|| store_id.to_string())
+}
+
+fn truncate_menu_label(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, games: &[Game]) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::new(app)?;
+
+    let show_item = MenuItem::with_id(app, "show", "Abrir GameHub", true, None::<&str>)?;
+    menu.append(&show_item)?;
+
+    // Show currently running game(s) with quick stop
+    let running: Vec<&Game> = games.iter().filter(|g| g.is_running).collect();
+    if !running.is_empty() {
+        let sep = PredefinedMenuItem::separator(app)?;
+        menu.append(&sep)?;
+        for g in running.iter().take(2) {
+            let label = format!("● Jogando: {}", truncate_menu_label(&g.title, 30));
+            let info_item = MenuItem::with_id(
+                app,
+                format!("tray_info:{}", g.id),
+                label,
+                false,
+                None::<&str>,
+            )?;
+            menu.append(&info_item)?;
+            let stop_item = MenuItem::with_id(
+                app,
+                format!("tray_stop:{}", g.id),
+                format!("■ Parar {}", truncate_menu_label(&g.title, 28)),
+                true,
+                None::<&str>,
+            )?;
+            menu.append(&stop_item)?;
+        }
+    }
+
+    // Recent Games quick-launch (top 5 non-hidden recently played games)
+    let mut recents: Vec<&Game> = games
+        .iter()
+        .filter(|g| !g.is_hidden && !g.is_running && g.last_played.is_some())
+        .collect();
+    recents.sort_by(|a, b| b.last_played.cmp(&a.last_played));
+
+    if !recents.is_empty() {
+        let sep = PredefinedMenuItem::separator(app)?;
+        menu.append(&sep)?;
+        let hdr = MenuItem::with_id(app, "hdr_recent", "Jogos Recentes", false, None::<&str>)?;
+        menu.append(&hdr)?;
+
+        for g in recents.into_iter().take(5) {
+            let item = MenuItem::with_id(
+                app,
+                format!("tray_launch:{}", g.id),
+                format!("▶  {}", truncate_menu_label(&g.title, 32)),
+                true,
+                None::<&str>,
+            )?;
+            menu.append(&item)?;
+        }
+    }
+
+    let sep_end = PredefinedMenuItem::separator(app)?;
+    menu.append(&sep_end)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Sair do GameHub", true, None::<&str>)?;
+    menu.append(&quit_item)?;
+
+    Ok(menu)
+}
+
+fn refresh_tray_menu(app: &AppHandle) {
+    let games_snapshot = {
+        let state = app.state::<AppState>();
+        state
+            .last_games
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    };
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app, &games_snapshot) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn sync_discord_now(
+    persisted_arc: &Arc<Mutex<PersistedData>>,
+    last_games_arc: &Arc<Mutex<Vec<Game>>>,
+    discord_arc: &Arc<Mutex<DiscordRpcClient>>,
+) {
+    let (enabled, app_id) = persisted_arc
+        .lock()
+        .map(|p| {
+            (
+                p.settings.discord_rpc_enabled,
+                p.settings.discord_app_id.clone(),
+            )
+        })
+        .unwrap_or((false, String::new()));
+
+    let active_game: Option<(String, String, String, u64)> = last_games_arc.lock().ok().and_then(
+        |games| {
+            games
+                .iter()
+                .find(|g| g.is_running)
+                .map(|g| {
+                    (
+                        g.id.clone(),
+                        g.title.clone(),
+                        resolve_store_display_name(&g.store),
+                        g.session_started_at.unwrap_or_else(storage::now_unix_secs),
+                    )
+                })
+        },
+    );
+
+    if let Ok(mut rpc) = discord_arc.lock() {
+        match active_game {
+            Some((id, title, store_name, started)) => {
+                rpc.sync_activity(enabled, &app_id, Some((&id, &title, &store_name, started)));
+            }
+            None => {
+                rpc.sync_activity(enabled, &app_id, None);
+            }
+        }
+    }
+}
+
 fn spawn_background_watcher(
     app: AppHandle,
     persisted_arc: Arc<Mutex<PersistedData>>,
     last_games_arc: Arc<Mutex<Vec<Game>>>,
     sessions_arc: Arc<Mutex<HashMap<String, ActiveSession>>>,
+    discord_arc: Arc<Mutex<DiscordRpcClient>>,
 ) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(3));
@@ -76,9 +232,10 @@ fn spawn_background_watcher(
         let mut events_to_emit: Vec<PlaytimeUpdateEvent> = Vec::new();
         let mut ended_ids: Vec<String> = Vec::new();
         let mut updated_running_states: Vec<(String, bool, Option<u64>, u64)> = Vec::new();
+        let mut tray_needs_refresh = false;
 
         if let Ok(mut sessions) = sessions_arc.lock() {
-            // 1. Detect games launched EXTERNALLY (outside GameHub!) that match our library
+            // 1. Detect games launched EXTERNALLY (outside GameHub) that match our library
             for game_id in detected.keys() {
                 if !sessions.contains_key(game_id) {
                     if let Some(game) = games_snapshot.iter().find(|g| &g.id == game_id) {
@@ -94,6 +251,7 @@ fn spawn_background_watcher(
                             play_count: game.play_count,
                         };
                         sessions.insert(game_id.clone(), session);
+                        tray_needs_refresh = true;
                         updated_running_states.push((
                             game_id.clone(),
                             true,
@@ -121,7 +279,6 @@ fn spawn_background_watcher(
                     .unwrap_or(false);
 
                 if is_detected {
-                    // Process confirmed alive — clear startup grace window and refresh PID
                     session.grace_until = None;
                     if let Some(pids) = detected.get(game_id) {
                         if let Some(&first_pid) = pids.first() {
@@ -171,15 +328,23 @@ fn spawn_background_watcher(
                         });
                     }
                 } else if !in_grace {
-                    // Game process exited — flush remaining seconds and end session
                     let remaining = session.last_flush.elapsed().as_secs();
                     if remaining > 0 {
                         session.session_added_seconds =
                             session.session_added_seconds.saturating_add(remaining);
                     }
 
-                    let final_total = if session.accumulate_in_gamehub && remaining > 0 {
-                        if let Ok(mut persisted) = persisted_arc.lock() {
+                    let total_session_secs =
+                        now_unix.saturating_sub(session.started_at_unix);
+
+                    let final_total = if let Ok(mut persisted) = persisted_arc.lock() {
+                        let _ = storage::record_play_session(
+                            &mut persisted,
+                            game_id,
+                            session.started_at_unix,
+                            total_session_secs,
+                        );
+                        if session.accumulate_in_gamehub && remaining > 0 {
                             storage::add_tracked_playtime(&mut persisted, game_id, remaining)
                                 .map(|m| m.tracked_playtime_seconds)
                                 .unwrap_or(
@@ -198,6 +363,7 @@ fn spawn_background_watcher(
                             .saturating_add(session.session_added_seconds)
                     };
 
+                    tray_needs_refresh = true;
                     updated_running_states.push((game_id.clone(), false, None, final_total));
                     events_to_emit.push(PlaytimeUpdateEvent {
                         game_id: game_id.clone(),
@@ -231,11 +397,180 @@ fn spawn_background_watcher(
         for ev in events_to_emit {
             let _ = app.emit("playtime-changed", ev);
         }
+
+        if tray_needs_refresh {
+            refresh_tray_menu(&app);
+        }
+
+        sync_discord_now(&persisted_arc, &last_games_arc, &discord_arc);
     });
 }
 
+fn launch_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let game = {
+        let cached = state
+            .last_games
+            .lock()
+            .map_err(|_| "Erro ao ler biblioteca".to_string())?;
+        cached
+            .iter()
+            .find(|g| g.id == game_id)
+            .cloned()
+            .ok_or_else(|| format!("Jogo não encontrado: {}", game_id))?
+    };
+
+    let child = launcher::launch_game(&game.launch)?;
+    let direct_pid = child.as_ref().map(|c| c.id());
+
+    let (play_count, last_played, hide_to_tray_on_launch) =
+        if let Ok(mut persisted) = state.persisted.lock() {
+            let tray_mode = persisted.settings.close_behavior == "tray";
+            match storage::record_launch(&mut persisted, game_id) {
+                Ok(meta) => (meta.play_count, meta.last_played, tray_mode),
+                Err(_) => (
+                    game.play_count + 1,
+                    Some(storage::now_unix_secs()),
+                    tray_mode,
+                ),
+            }
+        } else {
+            (game.play_count + 1, Some(storage::now_unix_secs()), false)
+        };
+
+    let now_unix = storage::now_unix_secs();
+    let now_inst = Instant::now();
+    let accumulate = game.playtime_source == "gamehub" || game.is_manual;
+
+    if let Ok(mut sessions) = state.active_sessions.lock() {
+        sessions.entry(game_id.to_string()).or_insert(ActiveSession {
+            started_at_unix: now_unix,
+            last_flush: now_inst,
+            grace_until: Some(now_inst + Duration::from_secs(45)),
+            direct_pid,
+            accumulate_in_gamehub: accumulate,
+            base_playtime_seconds: game.playtime_seconds,
+            session_added_seconds: 0,
+            play_count,
+        });
+    }
+
+    if let Ok(mut cached) = state.last_games.lock() {
+        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+            g.is_running = true;
+            g.session_started_at = Some(now_unix);
+            g.play_count = play_count;
+            g.last_played = last_played;
+        }
+    }
+
+    let _ = app.emit(
+        "playtime-changed",
+        PlaytimeUpdateEvent {
+            game_id: game_id.to_string(),
+            is_running: true,
+            session_started_at: Some(now_unix),
+            playtime_seconds: game.playtime_seconds,
+            play_count,
+            last_played,
+        },
+    );
+
+    refresh_tray_menu(app);
+
+    if hide_to_tray_on_launch {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.hide();
+        }
+    }
+
+    Ok(())
+}
+
+fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let game = {
+        let cached = state
+            .last_games
+            .lock()
+            .map_err(|_| "Erro ao ler biblioteca".to_string())?;
+        cached
+            .iter()
+            .find(|g| g.id == game_id)
+            .cloned()
+            .ok_or_else(|| format!("Jogo não encontrado: {}", game_id))?
+    };
+
+    let extra_pids: Vec<u32> = state
+        .active_sessions
+        .lock()
+        .ok()
+        .and_then(|s| s.get(game_id).and_then(|sess| sess.direct_pid))
+        .into_iter()
+        .collect();
+
+    let term_result = tracker::terminate_game_processes(&game, &extra_pids);
+
+    let removed_session = state
+        .active_sessions
+        .lock()
+        .ok()
+        .and_then(|mut s| s.remove(game_id));
+
+    let now_unix = storage::now_unix_secs();
+    let final_playtime = if let Some(sess) = removed_session {
+        let remaining = sess.last_flush.elapsed().as_secs();
+        let total_session_secs = now_unix.saturating_sub(sess.started_at_unix);
+        if let Ok(mut persisted) = state.persisted.lock() {
+            let _ = storage::record_play_session(
+                &mut persisted,
+                game_id,
+                sess.started_at_unix,
+                total_session_secs,
+            );
+            if sess.accumulate_in_gamehub && remaining > 0 {
+                storage::add_tracked_playtime(&mut persisted, game_id, remaining)
+                    .map(|m| m.tracked_playtime_seconds)
+                    .unwrap_or(
+                        sess.base_playtime_seconds
+                            .saturating_add(sess.session_added_seconds + remaining),
+                    )
+            } else {
+                sess.base_playtime_seconds
+                    .saturating_add(sess.session_added_seconds + remaining)
+            }
+        } else {
+            sess.base_playtime_seconds
+                .saturating_add(sess.session_added_seconds + remaining)
+        }
+    } else {
+        game.playtime_seconds
+    };
+
+    if let Ok(mut cached) = state.last_games.lock() {
+        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+            g.is_running = false;
+            g.session_started_at = None;
+            g.playtime_seconds = final_playtime;
+        }
+    }
+
+    let _ = app.emit(
+        "playtime-changed",
+        PlaytimeUpdateEvent {
+            game_id: game_id.to_string(),
+            is_running: false,
+            session_started_at: None,
+            playtime_seconds: final_playtime,
+            play_count: game.play_count,
+            last_played: Some(now_unix),
+        },
+    );
+
+    refresh_tray_menu(app);
+    term_result.map(|_| ())
+}
+
 #[tauri::command]
-async fn get_library(state: State<'_, AppState>) -> Result<LibrarySnapshot, String> {
+async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<LibrarySnapshot, String> {
     let persisted_clone = {
         let persisted = state
             .persisted
@@ -247,7 +582,6 @@ async fn get_library(state: State<'_, AppState>) -> Result<LibrarySnapshot, Stri
 
     let (mut snapshot, newly_detected) = tauri::async_runtime::spawn_blocking(move || {
         let mut snap = scanners::build_library(&persisted_clone, &running_map);
-        // Immediate check on library load so already-running games show up right away!
         let procs = tracker::snapshot_running_processes();
         let detected = tracker::match_running_games(&snap.games, &procs);
         let now_unix = storage::now_unix_secs();
@@ -290,7 +624,6 @@ async fn get_library(state: State<'_, AppState>) -> Result<LibrarySnapshot, Stri
         }
     }
 
-    // Re-sync session_started_at with canonical active_sessions map
     let canonical = running_start_map(&state.active_sessions);
     for g in &mut snapshot.games {
         if let Some(&ts) = canonical.get(&g.id) {
@@ -302,6 +635,8 @@ async fn get_library(state: State<'_, AppState>) -> Result<LibrarySnapshot, Stri
     if let Ok(mut cached) = state.last_games.lock() {
         *cached = snapshot.games.clone();
     }
+
+    refresh_tray_menu(&app);
     Ok(snapshot)
 }
 
@@ -365,159 +700,12 @@ async fn compute_missing_sizes(
 
 #[tauri::command]
 fn launch_game(game_id: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    let game = {
-        let cached = state
-            .last_games
-            .lock()
-            .map_err(|_| "Erro ao ler biblioteca".to_string())?;
-        cached
-            .iter()
-            .find(|g| g.id == game_id)
-            .cloned()
-            .ok_or_else(|| format!("Jogo não encontrado: {}", game_id))?
-    };
-
-    let child = launcher::launch_game(&game.launch)?;
-    let direct_pid = child.as_ref().map(|c| c.id());
-
-    let (play_count, last_played, hide_to_tray_on_launch) =
-        if let Ok(mut persisted) = state.persisted.lock() {
-            let tray_mode = persisted.settings.close_behavior == "tray";
-            match storage::record_launch(&mut persisted, &game_id) {
-                Ok(meta) => (meta.play_count, meta.last_played, tray_mode),
-                Err(_) => (
-                    game.play_count + 1,
-                    Some(storage::now_unix_secs()),
-                    tray_mode,
-                ),
-            }
-        } else {
-            (game.play_count + 1, Some(storage::now_unix_secs()), false)
-        };
-
-    let now_unix = storage::now_unix_secs();
-    let now_inst = Instant::now();
-    let accumulate = game.playtime_source == "gamehub" || game.is_manual;
-
-    if let Ok(mut sessions) = state.active_sessions.lock() {
-        sessions.entry(game_id.clone()).or_insert(ActiveSession {
-            started_at_unix: now_unix,
-            last_flush: now_inst,
-            // 45s grace period for launchers (Steam/Epic/Ubisoft/Xbox) to spawn the game process
-            grace_until: Some(now_inst + Duration::from_secs(45)),
-            direct_pid,
-            accumulate_in_gamehub: accumulate,
-            base_playtime_seconds: game.playtime_seconds,
-            session_added_seconds: 0,
-            play_count,
-        });
-    }
-
-    if let Ok(mut cached) = state.last_games.lock() {
-        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
-            g.is_running = true;
-            g.session_started_at = Some(now_unix);
-            g.play_count = play_count;
-            g.last_played = last_played;
-        }
-    }
-
-    let _ = app.emit(
-        "playtime-changed",
-        PlaytimeUpdateEvent {
-            game_id,
-            is_running: true,
-            session_started_at: Some(now_unix),
-            playtime_seconds: game.playtime_seconds,
-            play_count,
-            last_played,
-        },
-    );
-
-    // Feature 2: When Tray mode is enabled, minimize GameHub to the Windows Tray whenever a game launches!
-    if hide_to_tray_on_launch {
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.hide();
-        }
-    }
-
-    Ok(())
+    launch_game_internal(&game_id, &app, &state)
 }
 
 #[tauri::command]
 fn stop_game(game_id: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    let game = {
-        let cached = state
-            .last_games
-            .lock()
-            .map_err(|_| "Erro ao ler biblioteca".to_string())?;
-        cached
-            .iter()
-            .find(|g| g.id == game_id)
-            .cloned()
-            .ok_or_else(|| format!("Jogo não encontrado: {}", game_id))?
-    };
-
-    let extra_pids: Vec<u32> = state
-        .active_sessions
-        .lock()
-        .ok()
-        .and_then(|s| s.get(&game_id).and_then(|sess| sess.direct_pid))
-        .into_iter()
-        .collect();
-
-    let term_result = tracker::terminate_game_processes(&game, &extra_pids);
-
-    // Finalize and save session playtime cleanly even if the process had just closed
-    let removed_session = state
-        .active_sessions
-        .lock()
-        .ok()
-        .and_then(|mut s| s.remove(&game_id));
-
-    let final_playtime = if let Some(sess) = removed_session {
-        let remaining = sess.last_flush.elapsed().as_secs();
-        if sess.accumulate_in_gamehub && remaining > 0 {
-            if let Ok(mut persisted) = state.persisted.lock() {
-                storage::add_tracked_playtime(&mut persisted, &game_id, remaining)
-                    .map(|m| m.tracked_playtime_seconds)
-                    .unwrap_or(
-                        sess.base_playtime_seconds
-                            .saturating_add(sess.session_added_seconds + remaining),
-                    )
-            } else {
-                sess.base_playtime_seconds
-                    .saturating_add(sess.session_added_seconds + remaining)
-            }
-        } else {
-            sess.base_playtime_seconds
-                .saturating_add(sess.session_added_seconds + remaining)
-        }
-    } else {
-        game.playtime_seconds
-    };
-
-    if let Ok(mut cached) = state.last_games.lock() {
-        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
-            g.is_running = false;
-            g.session_started_at = None;
-            g.playtime_seconds = final_playtime;
-        }
-    }
-
-    let _ = app.emit(
-        "playtime-changed",
-        PlaytimeUpdateEvent {
-            game_id,
-            is_running: false,
-            session_started_at: None,
-            playtime_seconds: final_playtime,
-            play_count: game.play_count,
-            last_played: Some(storage::now_unix_secs()),
-        },
-    );
-
-    term_result.map(|_| ())
+    stop_game_internal(&game_id, &app, &state)
 }
 
 #[tauri::command]
@@ -553,17 +741,116 @@ fn open_store_page(game_id: String, state: State<AppState>) -> Result<(), String
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("URL inválida.".to_string());
+    }
+    launcher::open_url(trimmed)
+}
+
+#[tauri::command]
 fn toggle_favorite(game_id: String, state: State<AppState>) -> Result<bool, String> {
     let mut persisted = state
         .persisted
         .lock()
         .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::toggle_favorite(&mut persisted, &game_id)
+    let val = storage::toggle_favorite(&mut persisted, &game_id)?;
+    if let Ok(mut cached) = state.last_games.lock() {
+        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+            g.is_favorite = val;
+        }
+    }
+    Ok(val)
+}
+
+#[tauri::command]
+fn toggle_hidden(
+    game_id: String,
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<LibrarySnapshot, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::toggle_hidden(&mut persisted, &game_id)?;
+    let running = running_start_map(&state.active_sessions);
+    let snapshot = scanners::build_library(&persisted, &running);
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+    drop(persisted);
+    refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn set_game_status(
+    game_id: String,
+    status: String,
+    state: State<AppState>,
+) -> Result<String, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    let saved = storage::set_game_status(&mut persisted, &game_id, &status)?;
+    if let Ok(mut cached) = state.last_games.lock() {
+        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+            g.status = saved.clone();
+        }
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+fn set_game_tags(
+    game_id: String,
+    tags: Vec<String>,
+    state: State<AppState>,
+) -> Result<LibrarySnapshot, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::set_game_tags(&mut persisted, &game_id, tags)?;
+    let running = running_start_map(&state.active_sessions);
+    let snapshot = scanners::build_library(&persisted, &running);
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn create_collection(name: String, state: State<AppState>) -> Result<Vec<String>, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::create_collection(&mut persisted, &name)
+}
+
+#[tauri::command]
+fn delete_collection(name: String, state: State<AppState>) -> Result<LibrarySnapshot, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::delete_collection(&mut persisted, &name)?;
+    let running = running_start_map(&state.active_sessions);
+    let snapshot = scanners::build_library(&persisted, &running);
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
 fn save_custom_game(
     input: CustomGameInput,
+    app: AppHandle,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
     let mut persisted = state
@@ -576,6 +863,8 @@ fn save_custom_game(
     if let Ok(mut cached) = state.last_games.lock() {
         *cached = snapshot.games.clone();
     }
+    drop(persisted);
+    refresh_tray_menu(&app);
     Ok(snapshot)
 }
 
@@ -600,6 +889,7 @@ fn save_game_override(
 #[tauri::command]
 fn delete_custom_game(
     game_id: String,
+    app: AppHandle,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
     let mut persisted = state
@@ -612,6 +902,8 @@ fn delete_custom_game(
     if let Ok(mut cached) = state.last_games.lock() {
         *cached = snapshot.games.clone();
     }
+    drop(persisted);
+    refresh_tray_menu(&app);
     Ok(snapshot)
 }
 
@@ -657,11 +949,15 @@ fn save_settings(
     state: State<AppState>,
 ) -> Result<AppSettings, String> {
     autostart::apply_autostart(settings.start_with_windows, settings.start_minimized)?;
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::update_settings(&mut persisted, settings)
+    let saved = {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::update_settings(&mut persisted, settings)?
+    };
+    sync_discord_now(&state.persisted, &state.last_games, &state.discord_rpc);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -700,10 +996,262 @@ async fn pick_image_file() -> Option<String> {
     .flatten()
 }
 
+#[tauri::command]
+async fn pick_folder() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Selecionar pasta de jogos portáteis")
+            .pick_folder()
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
+fn add_portable_folder(folder: String, state: State<AppState>) -> Result<Vec<String>, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::add_portable_folder(&mut persisted, &folder)
+}
+
+#[tauri::command]
+fn remove_portable_folder(folder: String, state: State<AppState>) -> Result<Vec<String>, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::remove_portable_folder(&mut persisted, &folder)
+}
+
+#[tauri::command]
+async fn scan_portable_folders(
+    state: State<'_, AppState>,
+) -> Result<Vec<PortableCandidate>, String> {
+    let folders = state
+        .persisted
+        .lock()
+        .map(|p| p.portable_folders.clone())
+        .map_err(|_| "Erro ao ler pastas portáteis".to_string())?;
+    let existing_games = state
+        .last_games
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "Erro ao ler biblioteca".to_string())?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        portable::scan_portable_folders(&folders, &existing_games)
+    })
+    .await
+    .map_err(|e| format!("Falha ao escanear pastas portáteis: {}", e))
+}
+
+#[tauri::command]
+fn import_portable_games(
+    items: Vec<CustomGameInput>,
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<LibrarySnapshot, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    for item in items {
+        let _ = storage::upsert_custom_game(&mut persisted, item);
+    }
+    let running = running_start_map(&state.active_sessions);
+    let snapshot = scanners::build_library(&persisted, &running);
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+    drop(persisted);
+    refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn get_library_stats(
+    tz_offset_minutes: i32,
+    state: State<'_, AppState>,
+) -> Result<LibraryStatsSnapshot, String> {
+    let games = state
+        .last_games
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "Erro ao ler biblioteca".to_string())?;
+    let persisted = state
+        .persisted
+        .lock()
+        .map(|p| p.clone())
+        .map_err(|_| "Erro ao ler estado".to_string())?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        stats::build_stats_snapshot(&games, &persisted, tz_offset_minutes)
+    })
+    .await
+    .map_err(|e| format!("Falha ao calcular estatísticas: {}", e))
+}
+
+#[tauri::command]
+fn get_storage_info() -> StorageLocationInfo {
+    storage::get_storage_info()
+}
+
+#[tauri::command]
+fn set_storage_mode(
+    mode: String,
+    state: State<AppState>,
+) -> Result<LibrarySnapshot, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::switch_storage_mode(&mut persisted, &mode)?;
+    let running = running_start_map(&state.active_sessions);
+    let snapshot = scanners::build_library(&persisted, &running);
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn open_data_folder() -> Result<(), String> {
+    let dir = storage::data_dir();
+    launcher::open_folder(&dir.to_string_lossy())
+}
+
+#[tauri::command]
+async fn export_backup_zip(state: State<'_, AppState>) -> Result<Option<BackupSummary>, String> {
+    let dest = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Exportar Backup do GameHub (.zip)")
+            .set_file_name("GameHub_Backup.zip")
+            .add_filter("Arquivo ZIP", &["zip"])
+            .save_file()
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Erro ao abrir seletor: {}", e))?;
+
+    let Some(dest_path) = dest else {
+        return Ok(None);
+    };
+
+    let persisted_clone = state
+        .persisted
+        .lock()
+        .map(|p| p.clone())
+        .map_err(|_| "Erro ao ler estado".to_string())?;
+
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        backup::export_backup_zip(&persisted_clone, &dest_path)
+    })
+    .await
+    .map_err(|e| format!("Erro ao exportar backup: {}", e))??;
+
+    Ok(Some(summary))
+}
+
+#[tauri::command]
+async fn import_backup_zip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<(LibrarySnapshot, BackupSummary)>, String> {
+    let src = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Restaurar Backup do GameHub (.zip)")
+            .add_filter("Arquivo ZIP", &["zip"])
+            .pick_file()
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Erro ao abrir seletor: {}", e))?;
+
+    let Some(src_path) = src else {
+        return Ok(None);
+    };
+
+    let (restored, summary) =
+        tauri::async_runtime::spawn_blocking(move || backup::import_backup_zip(&src_path))
+            .await
+            .map_err(|e| format!("Erro ao restaurar backup: {}", e))??;
+
+    let running = running_start_map(&state.active_sessions);
+    let snapshot = {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        *persisted = restored;
+        scanners::build_library(&persisted, &running)
+    };
+
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+
+    refresh_tray_menu(&app);
+    Ok(Some((snapshot, summary)))
+}
+
+#[tauri::command]
+fn get_discord_status(state: State<AppState>) -> DiscordRpcStatus {
+    let (enabled, app_id) = state
+        .persisted
+        .lock()
+        .map(|p| {
+            (
+                p.settings.discord_rpc_enabled,
+                p.settings.discord_app_id.clone(),
+            )
+        })
+        .unwrap_or((false, String::new()));
+
+    state
+        .discord_rpc
+        .lock()
+        .map(|rpc| rpc.status(enabled, &app_id))
+        .unwrap_or(DiscordRpcStatus {
+            enabled,
+            connected: false,
+            has_app_id: discord_rpc::is_valid_discord_app_id(&app_id),
+            current_game: None,
+            message: "Status indisponível".to_string(),
+        })
+}
+
+#[tauri::command]
+async fn test_discord_rpc(
+    app_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let rpc_arc = Arc::clone(&state.discord_rpc);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut rpc = rpc_arc
+            .lock()
+            .map_err(|_| "Erro interno ao acessar Discord RPC.".to_string())?;
+        rpc.test_connection(&app_id)
+    })
+    .await
+    .map_err(|e| format!("Falha ao testar Discord RPC: {}", e))?
+}
+
 fn flush_all_active_sessions(state: &AppState) {
+    let now_unix = storage::now_unix_secs();
     if let Ok(mut sessions) = state.active_sessions.lock() {
         if let Ok(mut persisted) = state.persisted.lock() {
             for (game_id, sess) in sessions.iter_mut() {
+                let total_session_secs = now_unix.saturating_sub(sess.started_at_unix);
+                let _ = storage::record_play_session(
+                    &mut persisted,
+                    game_id,
+                    sess.started_at_unix,
+                    total_session_secs,
+                );
                 if sess.accumulate_in_gamehub {
                     let rem = sess.last_flush.elapsed().as_secs();
                     if rem > 0 {
@@ -713,6 +1261,9 @@ fn flush_all_active_sessions(state: &AppState) {
                 }
             }
         }
+    }
+    if let Ok(mut rpc) = state.discord_rpc.lock() {
+        rpc.disconnect();
     }
 }
 
@@ -741,7 +1292,6 @@ async fn install_update(
     .await
     .map_err(|e| format!("Falha ao preparar atualização: {}", e))??;
 
-    // Flush active playtime sessions and close GameHub so the NSIS installer can cleanly replace the binary
     flush_all_active_sessions(&state);
     app.exit(0);
     Ok(())
@@ -755,15 +1305,12 @@ fn close_app(app: AppHandle, state: State<AppState>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Single-instance check (Discord-style): if GameHub is already open or in System Tray,
-    // wake and focus the existing window instead of spawning a duplicate process/tray icon!
     let Some(instance_guard) = single_instance::SingleInstanceGuard::acquire_or_signal_existing()
     else {
         return;
     };
 
     let mut persisted = storage::load_state();
-    // Sync autostart flags with real Windows Registry HKCU\...\Run state
     let (reg_enabled, reg_minimized) = autostart::read_autostart_state();
     persisted.settings.start_with_windows = reg_enabled;
     if reg_enabled {
@@ -771,26 +1318,26 @@ pub fn run() {
     }
 
     let start_hidden = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
-
-    // Pre-populate last_games so background process tracking works immediately even when started --minimized
     let initial_games = scanners::build_library(&persisted, &HashMap::new()).games;
 
     let persisted_arc = Arc::new(Mutex::new(persisted));
-    let last_games_arc = Arc::new(Mutex::new(initial_games));
+    let last_games_arc = Arc::new(Mutex::new(initial_games.clone()));
     let active_sessions_arc = Arc::new(Mutex::new(HashMap::new()));
+    let discord_arc = Arc::new(Mutex::new(DiscordRpcClient::new()));
 
     let watcher_persisted = Arc::clone(&persisted_arc);
     let watcher_games = Arc::clone(&last_games_arc);
     let watcher_sessions = Arc::clone(&active_sessions_arc);
+    let watcher_discord = Arc::clone(&discord_arc);
 
     tauri::Builder::default()
         .manage(AppState {
             persisted: persisted_arc,
             last_games: last_games_arc,
             active_sessions: active_sessions_arc,
+            discord_rpc: discord_arc,
         })
         .setup(move |app| {
-            // Show window immediately on normal start; keep hidden in Tray when started with --minimized
             if !start_hidden {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.show();
@@ -798,7 +1345,6 @@ pub fn run() {
                 }
             }
 
-            // Wake existing window out of System Tray whenever user opens GameHub again
             let wake_handle = app.handle().clone();
             instance_guard.spawn_wake_listener(move || {
                 if let Some(win) = wake_handle.get_webview_window("main") {
@@ -807,39 +1353,38 @@ pub fn run() {
                     let _ = win.set_focus();
                 }
             });
-            // Keep the Win32 Mutex & Event handles alive for the entire lifetime of the app
             std::mem::forget(instance_guard);
 
-            // Start continuous lightweight background watcher for all library games
             spawn_background_watcher(
                 app.handle().clone(),
                 watcher_persisted,
                 watcher_games,
                 watcher_sessions,
+                watcher_discord,
             );
 
-            // Windows System Tray icon (Abrir GameHub / Sair do GameHub)
-            let show_item = MenuItem::with_id(app, "show", "Abrir GameHub", true, None::<&str>)?;
-            let quit_item =
-                MenuItem::with_id(app, "quit", "Sair do GameHub", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            // Dynamic Windows System Tray with Quick-Launch for recent games!
+            let menu = build_tray_menu(app.handle(), &initial_games)?;
 
-            let mut tray_builder = TrayIconBuilder::new()
+            let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&menu)
                 .tooltip("GameHub — Launcher Unificado")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
+                .on_menu_event(|app, event| {
+                    let id = event.id.as_ref();
+                    if id == "show" {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win.show();
                             let _ = win.unminimize();
                             let _ = win.set_focus();
                         }
-                    }
-                    "quit" => {
+                    } else if id == "quit" {
                         flush_all_active_sessions(&app.state::<AppState>());
                         app.exit(0);
+                    } else if let Some(game_id) = id.strip_prefix("tray_launch:") {
+                        let _ = launch_game_internal(game_id, app, &app.state::<AppState>());
+                    } else if let Some(game_id) = id.strip_prefix("tray_stop:") {
+                        let _ = stop_game_internal(game_id, app, &app.state::<AppState>());
                     }
-                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -877,6 +1422,8 @@ pub fn run() {
                 if close_behavior == "tray" {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    flush_all_active_sessions(&window.app_handle().state::<AppState>());
                 }
             }
         })
@@ -887,7 +1434,13 @@ pub fn run() {
             stop_game,
             open_game_folder,
             open_store_page,
+            open_external_url,
             toggle_favorite,
+            toggle_hidden,
+            set_game_status,
+            set_game_tags,
+            create_collection,
+            delete_collection,
             save_custom_game,
             save_game_override,
             delete_custom_game,
@@ -898,6 +1451,19 @@ pub fn run() {
             load_cover_image,
             pick_executable,
             pick_image_file,
+            pick_folder,
+            add_portable_folder,
+            remove_portable_folder,
+            scan_portable_folders,
+            import_portable_games,
+            get_library_stats,
+            get_storage_info,
+            set_storage_mode,
+            open_data_folder,
+            export_backup_zip,
+            import_backup_zip,
+            get_discord_status,
+            test_discord_rpc,
             get_app_version,
             check_for_update,
             install_update,

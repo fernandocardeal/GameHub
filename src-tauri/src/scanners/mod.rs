@@ -70,6 +70,11 @@ pub fn build_library(
             custom.store.trim().to_ascii_lowercase()
         };
 
+        let resolved_manual_cover = custom
+            .cover_path
+            .as_deref()
+            .and_then(storage::resolve_portable_cover_path);
+
         all_games.push(Game {
             id: custom.id.clone(),
             default_title: custom.title.clone(),
@@ -82,12 +87,15 @@ pub fn build_library(
             custom_launch_args: custom.args.clone(),
             has_custom_launch: false,
             default_cover_path: None,
-            cover_path: custom.cover_path.clone(),
-            has_custom_cover: custom.cover_path.is_some(),
+            cover_path: resolved_manual_cover.clone(),
+            has_custom_cover: resolved_manual_cover.is_some(),
             hero_path: None,
             size_bytes: None,
             is_manual: true,
             is_favorite: false,
+            is_hidden: false,
+            status: String::new(),
+            tags: Vec::new(),
             play_count: 0,
             last_played: None,
             playtime_seconds: 0,
@@ -111,6 +119,9 @@ pub fn build_library(
 
         if let Some(meta) = state.game_meta.get(&game.id) {
             game.is_favorite = meta.is_favorite;
+            game.is_hidden = meta.hidden;
+            game.status = meta.status.clone();
+            game.tags = meta.tags.clone();
             game.play_count = meta.play_count;
             if let Some(meta_lp) = meta.last_played {
                 if game.last_played.map(|store_lp| meta_lp > store_lp).unwrap_or(true) {
@@ -165,8 +176,8 @@ pub fn build_library(
             }
 
             if let Some(custom_cover) = &meta.custom_cover_path {
-                if Path::new(custom_cover).is_file() {
-                    game.cover_path = Some(custom_cover.clone());
+                if let Some(resolved) = storage::resolve_portable_cover_path(custom_cover) {
+                    game.cover_path = Some(resolved);
                     game.has_custom_cover = true;
                 }
             }
@@ -177,7 +188,9 @@ pub fn build_library(
 
     let mut store_counts: HashMap<String, usize> = HashMap::new();
     for g in &all_games {
-        *store_counts.entry(g.store.clone()).or_insert(0) += 1;
+        if !g.is_hidden {
+            *store_counts.entry(g.store.clone()).or_insert(0) += 1;
+        }
     }
 
     LibrarySnapshot {
@@ -186,7 +199,10 @@ pub fn build_library(
         settings: state.settings.clone(),
         store_counts,
         scan_duration_ms: started.elapsed().as_millis() as u64,
-        covers_dir: storage::covers_dir().to_string_lossy().to_string(),
+        covers_dir: storage::covers_dir_no_create().to_string_lossy().to_string(),
+        collections: state.custom_collections.clone(),
+        portable_folders: state.portable_folders.clone(),
+        storage_info: storage::get_storage_info(),
     }
 }
 

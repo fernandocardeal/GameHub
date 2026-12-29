@@ -5,6 +5,18 @@ fn default_external_store() -> String {
     "external".to_string()
 }
 
+fn default_close_behavior() -> String {
+    "tray".to_string()
+}
+
+fn default_storage_mode() -> String {
+    "auto".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherDef {
     pub id: String,
@@ -70,6 +82,9 @@ pub struct Game {
     pub size_bytes: Option<u64>,
     pub is_manual: bool,
     pub is_favorite: bool,
+    pub is_hidden: bool,
+    pub status: String,
+    pub tags: Vec<String>,
     pub play_count: u32,
     pub last_played: Option<u64>,
     pub playtime_seconds: u64,
@@ -110,6 +125,9 @@ impl Game {
             size_bytes,
             is_manual: false,
             is_favorite: false,
+            is_hidden: false,
+            status: String::new(),
+            tags: Vec::new(),
             play_count: 0,
             last_played: None,
             playtime_seconds: 0,
@@ -181,6 +199,17 @@ pub struct GameUserMeta {
     pub tracked_playtime_seconds: u64,
     #[serde(default)]
     pub hidden: bool,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaySessionRecord {
+    pub game_id: String,
+    pub started_at: u64,
+    pub duration_seconds: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,8 +232,83 @@ pub struct CoverCandidate {
     pub aspect: String,
 }
 
-fn default_close_behavior() -> String {
-    "tray".to_string()
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableCandidate {
+    pub title: String,
+    pub exe_path: String,
+    pub folder_path: String,
+    pub size_bytes: u64,
+    pub suggested_store: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageLocationInfo {
+    pub active_dir: String,
+    pub roaming_dir: String,
+    pub onedrive_dir: Option<String>,
+    pub onedrive_available: bool,
+    pub using_onedrive: bool,
+    pub storage_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscordRpcStatus {
+    pub enabled: bool,
+    pub connected: bool,
+    pub has_app_id: bool,
+    pub current_game: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopGameStat {
+    pub id: String,
+    pub title: String,
+    pub store: String,
+    pub playtime_seconds: u64,
+    pub play_count: u32,
+    pub cover_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreBreakdownStat {
+    pub store: String,
+    pub game_count: usize,
+    pub total_bytes: u64,
+    pub playtime_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriveUsageStat {
+    pub drive: String,
+    pub game_count: usize,
+    pub games_bytes: u64,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailySessionStat {
+    pub date_label: String,
+    pub weekday_label: String,
+    pub duration_seconds: u64,
+    pub session_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryStatsSnapshot {
+    pub total_games: usize,
+    pub visible_games: usize,
+    pub hidden_games: usize,
+    pub total_playtime_seconds: u64,
+    pub total_disk_bytes: u64,
+    pub total_launches: u64,
+    pub week_playtime_seconds: u64,
+    pub today_playtime_seconds: u64,
+    pub top_games: Vec<TopGameStat>,
+    pub store_breakdown: Vec<StoreBreakdownStat>,
+    pub drive_usage: Vec<DriveUsageStat>,
+    pub weekly_days: Vec<DailySessionStat>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +325,12 @@ pub struct AppSettings {
     pub start_with_windows: bool,
     #[serde(default)]
     pub start_minimized: bool,
+    #[serde(default = "default_true")]
+    pub discord_rpc_enabled: bool,
+    #[serde(default)]
+    pub discord_app_id: String,
+    #[serde(default = "default_storage_mode")]
+    pub storage_mode: String,
 }
 
 impl Default for AppSettings {
@@ -235,6 +345,9 @@ impl Default for AppSettings {
             close_behavior: default_close_behavior(),
             start_with_windows: false,
             start_minimized: false,
+            discord_rpc_enabled: true,
+            discord_app_id: String::new(),
+            storage_mode: default_storage_mode(),
         }
     }
 }
@@ -247,6 +360,12 @@ pub struct PersistedData {
     pub custom_games: Vec<CustomGameRecord>,
     #[serde(default)]
     pub game_meta: HashMap<String, GameUserMeta>,
+    #[serde(default)]
+    pub custom_collections: Vec<String>,
+    #[serde(default)]
+    pub portable_folders: Vec<String>,
+    #[serde(default)]
+    pub play_sessions: Vec<PlaySessionRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -257,4 +376,7 @@ pub struct LibrarySnapshot {
     pub store_counts: HashMap<String, usize>,
     pub scan_duration_ms: u64,
     pub covers_dir: String,
+    pub collections: Vec<String>,
+    pub portable_folders: Vec<String>,
+    pub storage_info: StorageLocationInfo,
 }
