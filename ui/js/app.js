@@ -14,6 +14,7 @@ const STATIC_FILTER_TITLES = {
   favorites: "Favoritos",
   recent: "Jogados Recentemente",
   stats: "Estatísticas da Biblioteca",
+  deals: "Pesquisar Ofertas nas Lojas",
   hidden: "Jogos Ocultos",
   external: "Jogos Externos",
 };
@@ -49,6 +50,12 @@ const state = {
   rouletteWinner: null,
   rouletteSpinning: false,
   collectionAssignGameId: null,
+  dealsQuery: "",
+  dealsResponse: null,
+  dealsStoreFilter: "all",
+  dealsSort: "relevance",
+  dealsOnlyPromo: false,
+  dealsLoading: false,
   settings: {
     theme: "obsidian",
     view_mode: "grid",
@@ -74,6 +81,18 @@ const el = {
   btnNewCollection: document.getElementById("btn-new-collection"),
   gamesContainer: document.getElementById("games-container"),
   statsDashboard: document.getElementById("stats-dashboard"),
+  dealsView: document.getElementById("deals-view"),
+  dealsSearchForm: document.getElementById("deals-search-form"),
+  dealsSearchInput: document.getElementById("deals-search-input"),
+  btnDealsSubmit: document.getElementById("btn-deals-submit"),
+  dealsSuggestions: document.getElementById("deals-suggestions"),
+  dealsControlsRow: document.getElementById("deals-controls-row"),
+  dealsStoreChips: document.getElementById("deals-store-chips"),
+  dealsOnlyPromo: document.getElementById("deals-only-promo"),
+  dealsSortSelect: document.getElementById("deals-sort-select"),
+  dealsBestBanner: document.getElementById("deals-best-banner"),
+  dealsStatus: document.getElementById("deals-status"),
+  dealsResultsGrid: document.getElementById("deals-results-grid"),
   emptyState: document.getElementById("empty-state"),
   emptyIcon: document.getElementById("empty-icon"),
   emptyTitle: document.getElementById("empty-title"),
@@ -390,7 +409,7 @@ function renderDynamicSidebarStores() {
   });
 
   const isSpecial =
-    ["all", "favorites", "recent", "stats", "hidden"].includes(state.filter) ||
+    ["all", "favorites", "recent", "stats", "deals", "hidden"].includes(state.filter) ||
     state.filter.startsWith("status:") ||
     state.filter.startsWith("tag:");
 
@@ -419,9 +438,13 @@ function selectFilter(filterId) {
   state.filter = filterId;
   syncSidebarActiveState();
   if (filterId === "stats") {
+    el.dealsView.classList.add("hidden");
     renderStatsView();
+  } else if (filterId === "deals") {
+    openDealsView();
   } else {
     el.statsDashboard.classList.add("hidden");
+    el.dealsView.classList.add("hidden");
     el.gamesContainer.classList.remove("hidden");
     renderLibrary();
   }
@@ -592,6 +615,8 @@ function applySnapshot(snapshot, triggerBackgroundSizing = true) {
 
   if (state.filter === "stats") {
     renderStatsView();
+  } else if (state.filter === "deals") {
+    openDealsView(false);
   } else {
     renderLibrary();
   }
@@ -744,9 +769,10 @@ function currentFilterHeading() {
 }
 
 function renderLibrary() {
-  if (state.filter === "stats") return;
+  if (state.filter === "stats" || state.filter === "deals") return;
 
   el.statsDashboard.classList.add("hidden");
+  el.dealsView.classList.add("hidden");
   el.gamesContainer.classList.remove("hidden");
 
   const filtered = getFilteredGames();
@@ -1110,6 +1136,287 @@ async function renderStatsView() {
   } catch (err) {
     el.statsDashboard.innerHTML = `<div class="portable-empty">Erro ao carregar estatísticas: ${escapeHtml(err)}</div>`;
   }
+}
+
+function openDealsView(autoFocus = true) {
+  el.gamesContainer.classList.add("hidden");
+  el.emptyState.classList.add("hidden");
+  el.statsDashboard.classList.add("hidden");
+  el.dealsView.classList.remove("hidden");
+
+  el.currentViewTitle.textContent = "Pesquisar Ofertas nas Lojas";
+  if (state.dealsResponse) {
+    renderDealsResults();
+  } else {
+    el.currentViewMeta.textContent =
+      "Compare preços em R$ na Steam, Epic Games, Nuuvem, Ubisoft Store, GOG e Xbox Store";
+    el.dealsControlsRow.classList.add("hidden");
+    el.dealsBestBanner.classList.add("hidden");
+    el.dealsResultsGrid.innerHTML = "";
+    el.dealsStatus.textContent =
+      'Digite o nome de um jogo acima (ex.: "Assassin\'s Creed Black Flag") para buscar nas principais lojas online.';
+    el.dealsStatus.classList.remove("hidden");
+  }
+  if (autoFocus) {
+    setTimeout(() => el.dealsSearchInput.focus(), 40);
+  }
+}
+
+function formatBrlCents(cents) {
+  const num = Number(cents || 0) / 100;
+  return `R$ ${num.toFixed(2).replace(".", ",")}`;
+}
+
+async function runDealsSearch(forcedQuery = null) {
+  const query = (forcedQuery !== null ? forcedQuery : el.dealsSearchInput.value).trim();
+  if (!query) {
+    showToast("Digite o nome de um jogo para pesquisar.", true);
+    return;
+  }
+
+  el.dealsSearchInput.value = query;
+  state.dealsQuery = query;
+  state.dealsStoreFilter = "all";
+  state.dealsLoading = true;
+
+  el.btnDealsSubmit.disabled = true;
+  el.btnDealsSubmit.textContent = "Pesquisando...";
+  el.dealsControlsRow.classList.add("hidden");
+  el.dealsBestBanner.classList.add("hidden");
+  el.dealsResultsGrid.innerHTML = "";
+  el.dealsStatus.textContent = `Pesquisando "${query}" na Steam, Epic Games, Nuuvem, Ubisoft Store, GOG e Xbox Store...`;
+  el.dealsStatus.classList.remove("hidden");
+  el.currentViewMeta.textContent = `Consultando lojas para "${query}"...`;
+
+  try {
+    const response = await api.searchStoreOffers(query);
+    state.dealsResponse = response;
+    renderDealsResults();
+  } catch (err) {
+    el.dealsStatus.textContent = `Erro ao pesquisar ofertas: ${err}`;
+    el.dealsStatus.classList.remove("hidden");
+    showToast(String(err), true);
+  } finally {
+    state.dealsLoading = false;
+    el.btnDealsSubmit.disabled = false;
+    el.btnDealsSubmit.textContent = "Pesquisar nas Lojas";
+  }
+}
+
+async function handleOpenStoreOffer(offer, preferLauncher = true) {
+  try {
+    const mode = await api.openStoreOffer(
+      offer.launcher_uri || null,
+      offer.web_url,
+      preferLauncher && Boolean(offer.launcher_installed && offer.launcher_uri)
+    );
+    showToast(
+      mode === "launcher"
+        ? `Abrindo "${offer.title}" no launcher ${offer.store_name}...`
+        : `Abrindo "${offer.title}" no site da ${offer.store_name}...`
+    );
+  } catch (err) {
+    showToast(String(err), true);
+  }
+}
+
+function renderDealsResults() {
+  const res = state.dealsResponse;
+  if (!res) return;
+
+  const allOffers = res.offers || [];
+  const foundStores = res.stores_found || [];
+
+  if (allOffers.length === 0) {
+    el.currentViewMeta.textContent = `Nenhuma oferta encontrada para "${res.query}" (${res.duration_ms}ms)`;
+    el.dealsControlsRow.classList.add("hidden");
+    el.dealsBestBanner.classList.add("hidden");
+    el.dealsResultsGrid.innerHTML = "";
+    el.dealsStatus.textContent = `Nenhuma das lojas consultadas encontrou "${res.query}" à venda. Tente simplificar o nome do jogo.`;
+    el.dealsStatus.classList.remove("hidden");
+    return;
+  }
+
+  el.currentViewMeta.textContent = `${allOffers.length} ${
+    allOffers.length === 1 ? "oferta encontrada" : "ofertas encontradas"
+  } em ${foundStores.length} ${foundStores.length === 1 ? "loja" : "lojas"} (${res.duration_ms}ms)`;
+
+  // Build dynamic store chips ONLY for stores that actually returned matches!
+  el.dealsControlsRow.classList.remove("hidden");
+  el.dealsStoreChips.innerHTML = "";
+
+  const makeChip = (id, label, count) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `chip${state.dealsStoreFilter === id ? " active" : ""}`;
+    btn.textContent = `${label} (${count})`;
+    btn.addEventListener("click", () => {
+      state.dealsStoreFilter = id;
+      renderDealsResults();
+    });
+    el.dealsStoreChips.appendChild(btn);
+  };
+
+  makeChip("all", "Todas as Lojas", allOffers.length);
+  for (const sid of foundStores) {
+    const count = allOffers.filter((o) => o.store_id === sid).length;
+    if (count > 0) {
+      const sample = allOffers.find((o) => o.store_id === sid);
+      makeChip(sid, sample?.store_name || storeLabel(sid), count);
+    }
+  }
+
+  // Filter & sort visible offers
+  let list = allOffers.filter((o) => {
+    if (state.dealsStoreFilter !== "all" && o.store_id !== state.dealsStoreFilter) return false;
+    if (state.dealsOnlyPromo && !(o.discount_percent > 0)) return false;
+    return true;
+  });
+
+  if (state.dealsSort === "price_asc") {
+    list = [...list].sort(
+      (a, b) => a.final_price_cents - b.final_price_cents || b.discount_percent - a.discount_percent
+    );
+  } else if (state.dealsSort === "discount_desc") {
+    list = [...list].sort(
+      (a, b) => b.discount_percent - a.discount_percent || a.final_price_cents - b.final_price_cents
+    );
+  }
+
+  // Best price across currently shown offers
+  let bestOffer = null;
+  for (const o of list) {
+    if (!bestOffer || o.final_price_cents < bestOffer.final_price_cents) {
+      bestOffer = o;
+    }
+  }
+
+  if (bestOffer && list.length > 1) {
+    const priceLabel = bestOffer.is_free ? "Gratuito" : formatBrlCents(bestOffer.final_price_cents);
+    const promoPart =
+      bestOffer.discount_percent > 0 ? ` (-${bestOffer.discount_percent}%)` : "";
+    const endPart = bestOffer.sale_end_label ? ` · ${bestOffer.sale_end_label}` : "";
+    el.dealsBestBanner.innerHTML = `
+      <div class="deals-best-left">
+        <span class="deals-best-tag">Menor Preço</span>
+        <div class="deals-best-info">
+          <strong>${escapeHtml(bestOffer.title)} — ${escapeHtml(priceLabel)}${escapeHtml(promoPart)}</strong>
+          <span>Disponível em ${escapeHtml(bestOffer.store_name)}${escapeHtml(endPart)}</span>
+        </div>
+      </div>
+      <button type="button" class="btn-primary btn-sm" id="btn-deals-best-open">
+        ${bestOffer.launcher_installed && bestOffer.launcher_uri ? "Abrir no Launcher" : "Ir para a Loja"}
+      </button>
+    `;
+    el.dealsBestBanner.classList.remove("hidden");
+    el.dealsBestBanner
+      .querySelector("#btn-deals-best-open")
+      .addEventListener("click", () => handleOpenStoreOffer(bestOffer, true));
+  } else {
+    el.dealsBestBanner.classList.add("hidden");
+  }
+
+  el.dealsResultsGrid.innerHTML = "";
+  if (list.length === 0) {
+    el.dealsStatus.textContent = "Nenhuma oferta corresponde aos filtros selecionados (ex.: só promoções).";
+    el.dealsStatus.classList.remove("hidden");
+    return;
+  }
+
+  el.dealsStatus.classList.add("hidden");
+  const bestKey = bestOffer ? `${bestOffer.store_id}|${bestOffer.web_url}` : "";
+  const frag = document.createDocumentFragment();
+
+  for (const offer of list) {
+    const isBest = list.length > 1 && `${offer.store_id}|${offer.web_url}` === bestKey;
+    const isPromo = offer.discount_percent > 0 && offer.original_price_cents > offer.final_price_cents;
+    const icon = storeIcon(offer.store_id);
+    const color = storeColor(offer.store_id);
+
+    const priceHtml = offer.is_free
+      ? `<div class="deal-price-row"><span class="deal-price-final promo">Gratuito</span></div>`
+      : isPromo
+      ? `
+        <div class="deal-price-row">
+          <div class="deal-price-values">
+            <span class="deal-price-old">${escapeHtml(formatBrlCents(offer.original_price_cents))}</span>
+            <span class="deal-price-final promo">${escapeHtml(formatBrlCents(offer.final_price_cents))}</span>
+          </div>
+          <span class="deal-discount-badge">-${offer.discount_percent}%</span>
+        </div>
+      `
+      : `<div class="deal-price-row"><span class="deal-price-final">${escapeHtml(formatBrlCents(offer.final_price_cents))}</span></div>`;
+
+    const saleEndHtml =
+      isPromo && offer.sale_end_label
+        ? `<div class="deal-promo-end">${UI_ICONS.clock}<span>${escapeHtml(offer.sale_end_label)}</span></div>`
+        : "";
+
+    const canOpenLauncher = Boolean(offer.launcher_installed && offer.launcher_uri);
+    const primaryLabel = canOpenLauncher
+      ? `Abrir na ${offer.store_name.split(" / ")[0]}`
+      : `Comprar na ${offer.store_name.split(" / ")[0]}`;
+
+    const card = document.createElement("article");
+    card.className = `deal-card${isBest ? " is-best" : ""}`;
+    card.innerHTML = `
+      <div class="deal-thumb">
+        <div class="deal-thumb-fallback" style="color: ${color}">${icon}</div>
+        ${offer.image_url ? `<img src="${escapeHtml(offer.image_url)}" alt="${escapeHtml(offer.title)}" loading="lazy" />` : ""}
+        <div class="deal-store-pill" style="color: ${color}">
+          ${icon}
+          <span style="color: #fff">${escapeHtml(offer.store_name)}</span>
+        </div>
+        ${isBest ? `<span class="deal-best-pill">Menor Preço</span>` : ""}
+      </div>
+      <div class="deal-body">
+        <div class="deal-title-wrap">
+          <div class="deal-title" title="${escapeHtml(offer.title)}">${escapeHtml(offer.title)}</div>
+          ${offer.edition ? `<div class="deal-edition">${escapeHtml(offer.edition)}</div>` : ""}
+        </div>
+        <div class="deal-pricing-box">
+          ${priceHtml}
+          ${saleEndHtml}
+        </div>
+        <div class="deal-actions">
+          <button type="button" class="btn-primary btn-deal-primary">
+            ${UI_ICONS.externalLink}
+            <span>${escapeHtml(primaryLabel)}</span>
+          </button>
+          ${
+            canOpenLauncher
+              ? `<button type="button" class="btn-secondary btn-deal-web" title="Abrir página no navegador">${UI_ICONS.globe}</button>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+
+    const img = card.querySelector(".deal-thumb img");
+    if (img) {
+      const fb = card.querySelector(".deal-thumb-fallback");
+      img.addEventListener("load", () => {
+        if (fb) fb.style.display = "none";
+      });
+      img.addEventListener("error", () => {
+        img.remove();
+      });
+    }
+
+    card.querySelector(".btn-deal-primary").addEventListener("click", () => {
+      handleOpenStoreOffer(offer, true);
+    });
+    const webBtn = card.querySelector(".btn-deal-web");
+    if (webBtn) {
+      webBtn.addEventListener("click", () => {
+        handleOpenStoreOffer(offer, false);
+      });
+    }
+
+    frag.appendChild(card);
+  }
+
+  el.dealsResultsGrid.appendChild(frag);
 }
 
 // ============================================================
@@ -2084,6 +2391,7 @@ function handleContextMenu(e) {
     { label: "Recarregar Página", icon: UI_ICONS.reset, action: () => window.location.reload() },
     { type: "divider" },
     { label: "Roleta: O que jogar?", icon: UI_ICONS.dice, action: openRouletteModal },
+    { label: "Pesquisar Ofertas nas Lojas", icon: UI_ICONS.shoppingBag, action: () => selectFilter("deals") },
     { label: "Adicionar Inicializador Manual", icon: UI_ICONS.plus, action: () => openEditorModal(null) },
     { label: "Escanear Pastas Portáteis", icon: UI_ICONS.folderSearch, action: openPortableModal },
     {
@@ -2327,8 +2635,25 @@ function bindEvents() {
   el.searchInput.addEventListener("input", () => {
     state.search = el.searchInput.value;
     el.searchClear.classList.toggle("hidden", !state.search);
-    if (state.filter === "stats") selectFilter("all");
+    if (state.filter === "stats" || state.filter === "deals") selectFilter("all");
     else renderLibrary();
+  });
+
+  // Store Deals Search
+  el.dealsSearchForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    runDealsSearch();
+  });
+  el.dealsSuggestions.querySelectorAll("[data-deal-q]").forEach((btn) => {
+    btn.addEventListener("click", () => runDealsSearch(btn.dataset.dealQ));
+  });
+  el.dealsSortSelect.addEventListener("change", () => {
+    state.dealsSort = el.dealsSortSelect.value;
+    renderDealsResults();
+  });
+  el.dealsOnlyPromo.addEventListener("change", () => {
+    state.dealsOnlyPromo = el.dealsOnlyPromo.checked;
+    renderDealsResults();
   });
   el.searchClear.addEventListener("click", () => {
     state.search = "";
@@ -2861,7 +3186,7 @@ function initGamepad() {
     isModalOpen: () => isAnyModalOpen(),
     isDrawerOpen: () => !el.detailDrawer.classList.contains("hidden"),
     isRouletteOpen: () => !el.rouletteBackdrop.classList.contains("hidden"),
-    isStatsView: () => state.filter === "stats",
+    isStatsView: () => state.filter === "stats" || state.filter === "deals",
     isListView: () => state.settings.view_mode === "list",
     closeTopOverlay,
     openRoulette: openRouletteModal,

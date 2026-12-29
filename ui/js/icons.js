@@ -54,6 +54,10 @@ export const STORE_ICONS = {
     <path d="M9.7 4.2v15.4l3 1V8.4c0-.9.4-1.3 1.1-1 .8.3 1.1 1 1.1 2v5c2.2 1.1 4 .1 4-2.8 0-3-1.1-4.4-4.2-5.5L9.7 4.2zM2.6 16.5c-.8.4-1.1 1.2-.6 1.8.7.9 2.5 1.1 4.4.6l2.4-.8v-2.2l-3.7 1.2c-.8.3-1.5.1-1.6-.2-.1-.3.3-.6 1-.8l4.3-1.4v-2.3l-6.2 4.1zm18.7-.9c-.8-.7-2.5-1.1-4.8-.6l-3 .9v2.2l3.9-1.2c.8-.2 1.5-.1 1.6.2.1.3-.3.6-1 .8l-4.5 1.4v2.3l7.3-2.5c1.3-.5 1.6-2.4.5-3.5z"/>
   </svg>`,
 
+  nuuvem: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M18.4 10.2A5.8 5.8 0 0 0 7.2 8.7 4.4 4.4 0 0 0 6.5 17.5h11.3a3.8 3.8 0 0 0 .6-7.3zm-7.9 4.5H8.8v-4h1.5l1.9 2.5v-2.5h1.5v4h-1.4l-1.8-2.4v2.4z"/>
+  </svg>`,
+
   // Jolly Roger Pirate Flag for manually added external games!
   external: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path d="M4 3v18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
@@ -81,12 +85,14 @@ export function getStoreIcon(storeId, launcherDef = null) {
 export function getStoreLabel(storeId, launcherDef = null) {
   const id = (storeId || "external").toLowerCase();
   if (id === "external") return "Externo (Pirata)";
+  if (id === "nuuvem") return "Nuuvem";
   return launcherDef?.name || storeId;
 }
 
 export function getStoreColor(storeId, launcherDef = null) {
   const id = (storeId || "external").toLowerCase();
   if (id === "external") return "#f87171";
+  if (id === "nuuvem") return "#00a8e8";
   return launcherDef?.color || "#94a3b8";
 }
 
@@ -231,6 +237,11 @@ export const UI_ICONS = {
   sparkles: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4L12 3z"/>
     <path d="M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14z"/>
+  </svg>`,
+  shoppingBag: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/>
+    <line x1="3" y1="6" x2="21" y2="6"/>
+    <path d="M16 10a4 4 0 0 1-8 0"/>
   </svg>`,
 };
 

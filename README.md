@@ -5,6 +5,7 @@ Launcher unificado de jogos para Windows desenvolvido em **Rust + Tauri v2** (se
 ## Principais Recursos
 
 - **Catálogo embutido com 50 lojas e launchers:** detecção automática em Rust para **Steam**, **Epic Games (v1 e v2)**, **Xbox / Microsoft Store**, **Ubisoft Connect**, **EA App**, **Rockstar Games**, **GOG Galaxy**, **Riot Games**, **Battle.net**, **Roblox** e mais de 40 outras plataformas.
+- **Guia "Pesquisar Ofertas" (Comparador de Preços em BRL):** pesquise qualquer jogo simultaneamente na **Steam**, **Epic Games**, **Nuuvem**, **Ubisoft Store**, **GOG** e **Xbox / Microsoft Store**, exibindo apenas lojas onde o jogo está à venda, preço original riscado + preço promocional + data limite da promoção, destaque de **Menor Preço** e abertura inteligente direto no launcher instalado (ou no site oficial caso não esteja instalado).
 - **Organização completa da biblioteca:**
   - **Ocultar jogos:** esconda ferramentas da Steam, betas ou jogos indesejados e restaure quando quiser pela aba **Ocultos**.
   - **Coleções personalizadas e Status (Backlog):** crie tags próprias e marque jogos como *Jogando*, *Zerado*, *Co-op*, *Pausado* ou *Backlog*.

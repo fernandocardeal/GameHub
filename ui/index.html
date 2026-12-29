@@ -40,6 +40,10 @@
           <span class="nav-icon" data-ui-icon="chart"></span>
           <span class="nav-label">Estatísticas</span>
         </button>
+        <button class="nav-item" data-filter="deals">
+          <span class="nav-icon" data-ui-icon="shoppingBag"></span>
+          <span class="nav-label">Pesquisar Ofertas</span>
+        </button>
         <button class="nav-item hidden" id="nav-hidden-item" data-filter="hidden">
           <span class="nav-icon" data-ui-icon="eyeOff"></span>
           <span class="nav-label">Ocultos</span>
@@ -183,6 +187,50 @@
 
         <!-- Statistics Dashboard View -->
         <div class="stats-dashboard hidden" id="stats-dashboard"></div>
+
+        <!-- Store Deals & Price Comparison View -->
+        <div class="deals-view hidden" id="deals-view">
+          <div class="deals-search-panel">
+            <form id="deals-search-form" class="deals-search-bar">
+              <span class="deals-search-icon" data-ui-icon="search"></span>
+              <input
+                type="text"
+                id="deals-search-input"
+                placeholder="Pesquisar jogo à venda (ex.: Assassin's Creed Black Flag, Cyberpunk 2077, Elden Ring)..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn-primary" id="btn-deals-submit">Pesquisar nas Lojas</button>
+            </form>
+
+            <div class="deals-suggestions" id="deals-suggestions">
+              <span class="deals-suggestions-label">Sugestões rápidas:</span>
+              <button type="button" class="chip" data-deal-q="Assassin's Creed Black Flag">Assassin's Creed Black Flag</button>
+              <button type="button" class="chip" data-deal-q="Cyberpunk 2077">Cyberpunk 2077</button>
+              <button type="button" class="chip" data-deal-q="Hollow Knight">Hollow Knight</button>
+              <button type="button" class="chip" data-deal-q="Red Dead Redemption 2">Red Dead Redemption 2</button>
+              <button type="button" class="chip" data-deal-q="The Witcher 3">The Witcher 3</button>
+            </div>
+
+            <div class="deals-controls-row hidden" id="deals-controls-row">
+              <div class="source-chips" id="deals-store-chips"></div>
+              <div class="deals-sort-wrap">
+                <label class="deals-promo-only">
+                  <input type="checkbox" id="deals-only-promo" />
+                  <span>Só promoções</span>
+                </label>
+                <select id="deals-sort-select" class="select-control">
+                  <option value="relevance">Mais Relevante</option>
+                  <option value="price_asc">Menor Preço</option>
+                  <option value="discount_desc">Maior Desconto</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="deals-best-banner hidden" id="deals-best-banner"></div>
+          <div class="deals-status hidden" id="deals-status"></div>
+          <div class="deals-grid" id="deals-results-grid"></div>
+        </div>
 
         <!-- Empty State -->
         <div class="empty-state hidden" id="empty-state">

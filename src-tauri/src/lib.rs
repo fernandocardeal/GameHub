@@ -12,6 +12,7 @@ mod single_instance;
 mod sizer;
 mod stats;
 mod storage;
+mod store_search;
 mod tracker;
 mod updater;
 
@@ -20,7 +21,7 @@ use discord_rpc::DiscordRpcClient;
 use models::{
     AppSettings, CoverCandidate, CustomGameInput, DiscordRpcStatus, Game, GameOverrideInput,
     LibrarySnapshot, LibraryStatsSnapshot, PersistedData, PlaytimeUpdateEvent, PortableCandidate,
-    StorageLocationInfo,
+    StorageLocationInfo, StoreSearchResponse,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -750,6 +751,34 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn search_store_offers(query: String) -> Result<StoreSearchResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || store_search::search_all_stores(&query))
+        .await
+        .map_err(|e| format!("Falha ao pesquisar ofertas nas lojas: {}", e))
+}
+
+#[tauri::command]
+fn open_store_offer(
+    launcher_uri: Option<String>,
+    web_url: String,
+    prefer_launcher: bool,
+) -> Result<String, String> {
+    if prefer_launcher {
+        if let Some(uri) = launcher_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if launcher::open_url(uri).is_ok() {
+                return Ok("launcher".to_string());
+            }
+        }
+    }
+    let clean_web = web_url.trim();
+    if !clean_web.starts_with("https://") && !clean_web.starts_with("http://") {
+        return Err("URL da loja inválida.".to_string());
+    }
+    launcher::open_url(clean_web)?;
+    Ok("web".to_string())
+}
+
+#[tauri::command]
 fn toggle_favorite(game_id: String, state: State<AppState>) -> Result<bool, String> {
     let mut persisted = state
         .persisted
@@ -1435,6 +1464,8 @@ pub fn run() {
             open_game_folder,
             open_store_page,
             open_external_url,
+            search_store_offers,
+            open_store_offer,
             toggle_favorite,
             toggle_hidden,
             set_game_status,

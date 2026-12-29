@@ -26,6 +26,11 @@ export const api = {
 
   openExternalUrl: (url) => getInvoke()("open_external_url", { url }),
 
+  searchStoreOffers: (query) => getInvoke()("search_store_offers", { query }),
+
+  openStoreOffer: (launcherUri, webUrl, preferLauncher = true) =>
+    getInvoke()("open_store_offer", { launcherUri, webUrl, preferLauncher }),
+
   toggleFavorite: (gameId) => getInvoke()("toggle_favorite", { gameId }),
 
   toggleHidden: (gameId) => getInvoke()("toggle_hidden", { gameId }),

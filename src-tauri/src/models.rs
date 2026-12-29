@@ -233,6 +233,35 @@ pub struct CoverCandidate {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreOffer {
+    pub store_id: String,
+    pub store_name: String,
+    pub title: String,
+    pub edition: Option<String>,
+    pub currency: String,
+    pub original_price_cents: u64,
+    pub final_price_cents: u64,
+    pub discount_percent: u8,
+    pub is_free: bool,
+    pub sale_end_iso: Option<String>,
+    pub sale_end_label: Option<String>,
+    pub image_url: Option<String>,
+    pub web_url: String,
+    pub launcher_uri: Option<String>,
+    pub launcher_installed: bool,
+    pub relevance: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreSearchResponse {
+    pub query: String,
+    pub offers: Vec<StoreOffer>,
+    pub stores_found: Vec<String>,
+    pub stores_checked: Vec<String>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortableCandidate {
     pub title: String,
     pub exe_path: String,

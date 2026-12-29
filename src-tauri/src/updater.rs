@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const USER_AGENT: &str = "GameHubLauncher/0.2 (Windows Desktop Updater)";
+const USER_AGENT: &str = "GameHubLauncher/0.3 (Windows Desktop Updater)";
 
 pub const GITHUB_OWNER: &str = "fernandocardeal";
 pub const GITHUB_REPO: &str = "GameHub";
