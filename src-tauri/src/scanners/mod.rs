@@ -104,6 +104,9 @@ pub fn build_library(
             session_started_at: None,
             store_url: None,
             notes: custom.notes.clone(),
+            save_dir: None,
+            auto_backup_saves: true,
+            last_save_backup_at: None,
         });
     }
 
@@ -123,14 +126,20 @@ pub fn build_library(
             game.status = meta.status.clone();
             game.tags = meta.tags.clone();
             game.play_count = meta.play_count;
+            game.save_dir = meta.save_dir.clone();
+            game.auto_backup_saves = meta.auto_backup_saves;
+            game.last_save_backup_at = meta.last_save_backup_at;
             if let Some(meta_lp) = meta.last_played {
                 if game.last_played.map(|store_lp| meta_lp > store_lp).unwrap_or(true) {
                     game.last_played = Some(meta_lp);
                 }
             }
 
-            // Use GameHub tracked playtime for games without native store playtime (External, Ubisoft, Xbox, etc.)
-            if game.playtime_source == "gamehub" || game.playtime_seconds == 0 {
+            // Use GameHub tracked playtime when manually overridden OR for games without native store playtime
+            if meta.manual_playtime_override {
+                game.playtime_seconds = meta.tracked_playtime_seconds;
+                game.playtime_source = "gamehub".to_string();
+            } else if game.playtime_source == "gamehub" || game.playtime_seconds == 0 {
                 if meta.tracked_playtime_seconds > 0 {
                     game.playtime_seconds = meta.tracked_playtime_seconds;
                     game.playtime_source = "gamehub".to_string();
@@ -202,6 +211,7 @@ pub fn build_library(
         covers_dir: storage::covers_dir_no_create().to_string_lossy().to_string(),
         collections: state.custom_collections.clone(),
         portable_folders: state.portable_folders.clone(),
+        wishlist: state.wishlist.clone(),
         storage_info: storage::get_storage_info(),
     }
 }

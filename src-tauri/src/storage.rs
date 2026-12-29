@@ -1,7 +1,7 @@
 use crate::catalog;
 use crate::models::{
     AppSettings, CustomGameInput, CustomGameRecord, GameOverrideInput, GameUserMeta,
-    PersistedData, PlaySessionRecord, StorageLocationInfo,
+    PersistedData, PlaySessionRecord, StorageLocationInfo, WishlistInput, WishlistItem,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -138,6 +138,11 @@ pub fn covers_dir_no_create() -> PathBuf {
     dir.join("Covers")
 }
 
+pub fn saves_dir_no_create() -> PathBuf {
+    let (dir, _, _) = resolve_active_dir_no_create();
+    dir.join("Saves")
+}
+
 fn state_file_path_in(dir: &Path) -> PathBuf {
     dir.join(STATE_FILE_NAME)
 }
@@ -210,7 +215,30 @@ pub fn copy_data_directory_contents(src_dir: &Path, dst_dir: &Path) -> Result<()
         }
     }
 
+    // Also copy Saves/* snapshots when switching between Roaming and OneDrive
+    let src_saves = src_dir.join("Saves");
+    let dst_saves = dst_dir.join("Saves");
+    if src_saves.is_dir() {
+        copy_dir_recursive(&src_saves, &dst_saves);
+    }
+
     Ok(())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) {
+    let _ = fs::create_dir_all(dst);
+    if let Ok(entries) = fs::read_dir(src) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Some(name) = p.file_name() else { continue };
+            let target = dst.join(name);
+            if p.is_dir() {
+                copy_dir_recursive(&p, &target);
+            } else if p.is_file() {
+                let _ = fs::copy(&p, &target);
+            }
+        }
+    }
 }
 
 pub fn remap_covers_to_dir(state: &mut PersistedData, target_covers_dir: &Path) {
@@ -663,4 +691,189 @@ pub fn update_settings(
     state.settings = settings.clone();
     save_state(state)?;
     Ok(settings)
+}
+
+pub fn set_manual_playtime(
+    state: &mut PersistedData,
+    game_id: &str,
+    total_seconds: u64,
+) -> Result<u64, String> {
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    meta.tracked_playtime_seconds = total_seconds;
+    meta.manual_playtime_override = true;
+    save_state(state)?;
+    Ok(total_seconds)
+}
+
+pub fn set_game_save_config(
+    state: &mut PersistedData,
+    game_id: &str,
+    save_dir: Option<String>,
+    auto_backup: bool,
+) -> Result<(), String> {
+    let cleaned = save_dir
+        .map(|s| s.trim().trim_end_matches(['\\', '/']).to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(ref p) = cleaned {
+        if !Path::new(p).is_dir() {
+            return Err("Selecione uma pasta de saves válida no computador.".to_string());
+        }
+    }
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    meta.save_dir = cleaned;
+    meta.auto_backup_saves = auto_backup;
+    save_state(state)
+}
+
+pub fn record_save_backup_time(
+    state: &mut PersistedData,
+    game_id: &str,
+    timestamp: u64,
+) -> Result<(), String> {
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    meta.last_save_backup_at = Some(timestamp);
+    save_state(state)
+}
+
+fn wishlist_id_from_title(title: &str) -> String {
+    let slug: String = title
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let compact: String = slug
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if compact.is_empty() {
+        format!("wish-{}", now_unix_secs())
+    } else {
+        compact
+    }
+}
+
+pub fn upsert_wishlist_item(
+    state: &mut PersistedData,
+    input: WishlistInput,
+) -> Result<Vec<WishlistItem>, String> {
+    let title = input.title.trim().to_string();
+    if title.is_empty() {
+        return Err("Informe o nome do jogo para adicionar à Lista de Desejos.".to_string());
+    }
+    let id = wishlist_id_from_title(&title);
+    let query = input
+        .query
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty())
+        .unwrap_or_else(|| title.clone());
+    let now = now_unix_secs();
+
+    let alert_triggered = compute_wishlist_alert(
+        input.best_price_cents,
+        input.best_discount_percent,
+        input.target_price_cents,
+    );
+
+    if let Some(existing) = state.wishlist.iter_mut().find(|w| w.id == id) {
+        existing.title = title;
+        existing.query = query;
+        if input.image_url.is_some() {
+            existing.image_url = input.image_url;
+        }
+        if input.target_price_cents.is_some() {
+            existing.target_price_cents = input.target_price_cents;
+        }
+        if input.best_price_cents.is_some() {
+            existing.best_price_cents = input.best_price_cents;
+            existing.best_original_cents = input.best_original_cents;
+            existing.best_discount_percent = input.best_discount_percent;
+            existing.best_store_id = input.best_store_id;
+            existing.best_store_name = input.best_store_name;
+            existing.best_web_url = input.best_web_url;
+            existing.best_launcher_uri = input.best_launcher_uri;
+            existing.best_launcher_installed = input.best_launcher_installed;
+            existing.best_sale_end_label = input.best_sale_end_label;
+            existing.last_checked_at = Some(now);
+        }
+        existing.alert_triggered = compute_wishlist_alert(
+            existing.best_price_cents,
+            existing.best_discount_percent,
+            existing.target_price_cents,
+        );
+    } else {
+        state.wishlist.push(WishlistItem {
+            id,
+            title,
+            query,
+            image_url: input.image_url,
+            target_price_cents: input.target_price_cents,
+            added_at: now,
+            last_checked_at: input.best_price_cents.map(|_| now),
+            best_price_cents: input.best_price_cents,
+            best_original_cents: input.best_original_cents,
+            best_discount_percent: input.best_discount_percent,
+            best_store_id: input.best_store_id,
+            best_store_name: input.best_store_name,
+            best_web_url: input.best_web_url,
+            best_launcher_uri: input.best_launcher_uri,
+            best_launcher_installed: input.best_launcher_installed,
+            best_sale_end_label: input.best_sale_end_label,
+            alert_triggered,
+        });
+    }
+
+    save_state(state)?;
+    Ok(state.wishlist.clone())
+}
+
+pub fn update_wishlist_target(
+    state: &mut PersistedData,
+    id: &str,
+    target_price_cents: Option<u64>,
+) -> Result<Vec<WishlistItem>, String> {
+    let item = state
+        .wishlist
+        .iter_mut()
+        .find(|w| w.id == id)
+        .ok_or_else(|| "Jogo não encontrado na Lista de Desejos.".to_string())?;
+    item.target_price_cents = target_price_cents.filter(|&c| c > 0);
+    item.alert_triggered = compute_wishlist_alert(
+        item.best_price_cents,
+        item.best_discount_percent,
+        item.target_price_cents,
+    );
+    save_state(state)?;
+    Ok(state.wishlist.clone())
+}
+
+pub fn remove_wishlist_item(
+    state: &mut PersistedData,
+    id: &str,
+) -> Result<Vec<WishlistItem>, String> {
+    state.wishlist.retain(|w| w.id != id);
+    save_state(state)?;
+    Ok(state.wishlist.clone())
+}
+
+pub fn replace_wishlist(
+    state: &mut PersistedData,
+    updated: Vec<WishlistItem>,
+) -> Result<Vec<WishlistItem>, String> {
+    state.wishlist = updated;
+    save_state(state)?;
+    Ok(state.wishlist.clone())
+}
+
+pub fn compute_wishlist_alert(
+    best_price_cents: Option<u64>,
+    best_discount_percent: u8,
+    target_price_cents: Option<u64>,
+) -> bool {
+    let target_hit = match (best_price_cents, target_price_cents) {
+        (Some(price), Some(target)) if target > 0 => price <= target,
+        _ => false,
+    };
+    target_hit || best_discount_percent > 0
 }

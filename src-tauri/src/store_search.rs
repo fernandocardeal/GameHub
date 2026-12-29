@@ -1,4 +1,5 @@
-use crate::models::{StoreOffer, StoreSearchResponse};
+use crate::models::{FreebieOffer, StoreOffer, StoreSearchResponse, WishlistItem};
+use crate::storage;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -1308,6 +1309,289 @@ fn url_encode(input: &str) -> String {
     encoded
 }
 
+// ============================================================
+// FREE GAMES RADAR (Epic Weekly Freebies + Steam 100% OFF)
+// ============================================================
+
+pub fn fetch_free_games() -> Vec<FreebieOffer> {
+    let installed = detect_installed_launchers();
+    let mut results: Vec<FreebieOffer> = Vec::new();
+
+    std::thread::scope(|s| {
+        let h_epic = s.spawn(|| fetch_epic_freebies(installed.epic));
+        let h_steam = s.spawn(|| fetch_steam_freebies(installed.steam));
+
+        if let Ok(ep) = h_epic.join() {
+            results.extend(ep);
+        }
+        if let Ok(st) = h_steam.join() {
+            results.extend(st);
+        }
+    });
+
+    // Active freebies first, then upcoming
+    results.sort_by(|a, b| {
+        let rank = |s: &str| if s == "active" { 0 } else { 1 };
+        rank(&a.status).cmp(&rank(&b.status))
+    });
+
+    results
+}
+
+fn fetch_epic_freebies(launcher_installed: bool) -> Vec<FreebieOffer> {
+    let url = "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=pt-BR&country=BR&allowCountries=BR";
+    let Some(json) = fetch_json(url, 9) else {
+        return Vec::new();
+    };
+    let Some(elements) = json
+        .pointer("/data/Catalog/searchStore/elements")
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for el in elements {
+        let title = el
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            continue;
+        }
+
+        let active_offer = el
+            .pointer("/promotions/promotionalOffers/0/promotionalOffers")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter().find(|o| {
+                    o.pointer("/discountSetting/discountPercentage")
+                        .and_then(|x| x.as_u64())
+                        == Some(0)
+                })
+            });
+
+        let upcoming_offer = el
+            .pointer("/promotions/upcomingPromotionalOffers/0/promotionalOffers")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter().find(|o| {
+                    o.pointer("/discountSetting/discountPercentage")
+                        .and_then(|x| x.as_u64())
+                        == Some(0)
+                })
+            });
+
+        let (status, date_label) = if let Some(act) = active_offer {
+            let label = act
+                .get("endDate")
+                .and_then(|v| v.as_str())
+                .and_then(format_iso_date_short)
+                .map(|d| format!("Grátis até {}", d))
+                .unwrap_or_else(|| "Grátis agora".to_string());
+            ("active".to_string(), label)
+        } else if let Some(up) = upcoming_offer {
+            let label = up
+                .get("startDate")
+                .and_then(|v| v.as_str())
+                .and_then(format_iso_date_short)
+                .map(|d| format!("Grátis em {}", d))
+                .unwrap_or_else(|| "Em breve".to_string());
+            ("upcoming".to_string(), label)
+        } else {
+            continue;
+        };
+
+        let slug = el
+            .pointer("/catalogNs/mappings/0/pageSlug")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                el.pointer("/offerMappings/0/pageSlug")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                el.get("productSlug")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+            })
+            .map(|s| s.trim_end_matches("/home"));
+
+        let is_mystery = title.to_ascii_lowercase().contains("mystery game");
+        let (web_url, launcher_uri) = match slug {
+            Some(s) if !is_mystery => (
+                format!("https://store.epicgames.com/pt-BR/p/{}", s),
+                Some(format!("com.epicgames.launcher://store/p/{}", s)),
+            ),
+            _ => (
+                "https://store.epicgames.com/pt-BR/free-games".to_string(),
+                Some("com.epicgames.launcher://store/pt-BR/free-games".to_string()),
+            ),
+        };
+
+        out.push(FreebieOffer {
+            store_id: "epic".to_string(),
+            store_name: "Epic Games".to_string(),
+            title,
+            status,
+            date_label,
+            image_url: pick_epic_image(el.get("keyImages")),
+            web_url,
+            launcher_uri,
+            launcher_installed,
+        });
+    }
+
+    out
+}
+
+fn fetch_steam_freebies(launcher_installed: bool) -> Vec<FreebieOffer> {
+    let url = "https://store.steampowered.com/search/results/?query&maxprice=free&specials=1&json=1&cc=BR&l=brazilian";
+    let Some(json) = fetch_json(url, 8) else {
+        return Vec::new();
+    };
+    let Some(items) = json.get("items").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+
+    let mut candidate_ids: Vec<(u64, String)> = Vec::new();
+    for item in items.iter().take(6) {
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let logo = item.get("logo").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(app_id) = extract_steam_appid_from_url(logo) {
+            if !name.is_empty() && !candidate_ids.iter().any(|(id, _)| *id == app_id) {
+                candidate_ids.push((app_id, name));
+            }
+        }
+    }
+
+    if candidate_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let ids_csv: String = candidate_ids
+        .iter()
+        .map(|(id, _)| id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let details_url = format!(
+        "https://store.steampowered.com/api/appdetails?appids={}&cc=BR&filters=price_overview",
+        ids_csv
+    );
+    let Some(djson) = fetch_json(&details_url, 8) else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for (app_id, name) in candidate_ids {
+        let key = app_id.to_string();
+        let discount = djson
+            .get(&key)
+            .and_then(|v| v.pointer("/data/price_overview/discount_percent"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if discount == 100 {
+            out.push(FreebieOffer {
+                store_id: "steam".to_string(),
+                store_name: "Steam".to_string(),
+                title: name,
+                status: "active".to_string(),
+                date_label: "100% OFF por tempo limitado".to_string(),
+                image_url: Some(format!(
+                    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
+                    app_id
+                )),
+                web_url: format!("https://store.steampowered.com/app/{}/", app_id),
+                launcher_uri: Some(format!("steam://store/{}", app_id)),
+                launcher_installed,
+            });
+        }
+    }
+
+    out
+}
+
+fn extract_steam_appid_from_url(url: &str) -> Option<u64> {
+    let idx = url.find("/apps/")?;
+    let rest = &url[idx + 6..];
+    let end = rest.find('/')?;
+    rest[..end].parse::<u64>().ok()
+}
+
+fn format_iso_date_short(iso: &str) -> Option<String> {
+    if !is_valid_future_iso(iso) {
+        return None;
+    }
+    Some(format!("{}/{}/{}", &iso[8..10], &iso[5..7], &iso[0..4]))
+}
+
+// ============================================================
+// WISHLIST PRICE CHECKER
+// ============================================================
+
+pub fn check_wishlist_prices(items: Vec<WishlistItem>) -> Vec<WishlistItem> {
+    let now = storage::now_unix_secs();
+    let mut updated = Vec::with_capacity(items.len());
+
+    // Process up to 3 items in parallel per batch to stay fast and polite to store APIs
+    for chunk in items.chunks(3) {
+        let mut batch_res: Vec<WishlistItem> = Vec::with_capacity(chunk.len());
+        std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .cloned()
+                .map(|mut item| {
+                    s.spawn(move || {
+                        let resp = search_all_stores(&item.query);
+                        if let Some(best) = resp
+                            .offers
+                            .into_iter()
+                            .min_by_key(|o| (o.final_price_cents, std::cmp::Reverse(o.discount_percent)))
+                        {
+                            item.best_price_cents = Some(best.final_price_cents);
+                            item.best_original_cents = Some(best.original_price_cents);
+                            item.best_discount_percent = best.discount_percent;
+                            item.best_store_id = Some(best.store_id);
+                            item.best_store_name = Some(best.store_name);
+                            item.best_web_url = Some(best.web_url);
+                            item.best_launcher_uri = best.launcher_uri;
+                            item.best_launcher_installed = best.launcher_installed;
+                            item.best_sale_end_label = best.sale_end_label;
+                            if item.image_url.is_none() {
+                                item.image_url = best.image_url;
+                            }
+                        }
+                        item.last_checked_at = Some(now);
+                        item.alert_triggered = storage::compute_wishlist_alert(
+                            item.best_price_cents,
+                            item.best_discount_percent,
+                            item.target_price_cents,
+                        );
+                        item
+                    })
+                })
+                .collect();
+
+            for h in handles {
+                if let Ok(it) = h.join() {
+                    batch_res.push(it);
+                }
+            }
+        });
+        updated.extend(batch_res);
+    }
+
+    updated
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1354,6 +1638,19 @@ mod tests {
         assert!(
             res.stores_found.len() >= 2,
             "Deve retornar resultados de múltiplas lojas (ex.: Steam, Nuuvem, Ubisoft, Xbox)"
+        );
+    }
+
+    #[test]
+    fn live_fetch_free_games_returns_epic_freebies() {
+        let freebies = fetch_free_games();
+        println!("Freebies Radar: {} jogos grátis/em breve", freebies.len());
+        for f in &freebies {
+            println!("  [{}] ({}) {} | {}", f.store_name, f.status, f.title, f.date_label);
+        }
+        assert!(
+            !freebies.is_empty(),
+            "Radar de jogos grátis deve retornar ao menos os jogos semanais da Epic"
         );
     }
 }

@@ -7,6 +7,7 @@ mod launcher;
 mod media;
 mod models;
 mod portable;
+mod saves;
 mod scanners;
 mod single_instance;
 mod sizer;
@@ -14,14 +15,16 @@ mod stats;
 mod storage;
 mod store_search;
 mod tracker;
+mod uninstaller;
 mod updater;
 
 use backup::BackupSummary;
 use discord_rpc::DiscordRpcClient;
 use models::{
-    AppSettings, CoverCandidate, CustomGameInput, DiscordRpcStatus, Game, GameOverrideInput,
-    LibrarySnapshot, LibraryStatsSnapshot, PersistedData, PlaytimeUpdateEvent, PortableCandidate,
-    StorageLocationInfo, StoreSearchResponse,
+    AppSettings, CoverCandidate, CustomGameInput, DiscordRpcStatus, FreebieOffer, Game,
+    GameOverrideInput, LibrarySnapshot, LibraryStatsSnapshot, PersistedData, PlaytimeUpdateEvent,
+    PortableCandidate, SaveBackupRecord, StorageLocationInfo, StoreSearchResponse, WishlistInput,
+    WishlistItem,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -399,12 +402,74 @@ fn spawn_background_watcher(
             let _ = app.emit("playtime-changed", ev);
         }
 
+        // Auto-backup saves to OneDrive/DataDir whenever a tracked game session ends!
+        if !ended_ids.is_empty() {
+            for game_id in &ended_ids {
+                trigger_auto_save_backup(&app, &persisted_arc, &last_games_arc, game_id);
+            }
+        }
+
         if tray_needs_refresh {
             refresh_tray_menu(&app);
         }
 
         sync_discord_now(&persisted_arc, &last_games_arc, &discord_arc);
     });
+}
+
+fn trigger_auto_save_backup(
+    app: &AppHandle,
+    persisted_arc: &Arc<Mutex<PersistedData>>,
+    last_games_arc: &Arc<Mutex<Vec<Game>>>,
+    game_id: &str,
+) {
+    let save_dir_opt = persisted_arc
+        .lock()
+        .ok()
+        .and_then(|p| {
+            p.game_meta.get(game_id).and_then(|m| {
+                if m.auto_backup_saves {
+                    m.save_dir.clone()
+                } else {
+                    None
+                }
+            })
+        });
+
+    let Some(save_dir) = save_dir_opt else {
+        return;
+    };
+
+    let game_title = last_games_arc
+        .lock()
+        .ok()
+        .and_then(|games| {
+            games
+                .iter()
+                .find(|g| g.id == game_id)
+                .map(|g| g.title.clone())
+        })
+        .unwrap_or_else(|| game_id.to_string());
+
+    if let Ok(rec) = saves::backup_game_saves(game_id, &save_dir) {
+        if let Ok(mut persisted) = persisted_arc.lock() {
+            let _ = storage::record_save_backup_time(&mut persisted, game_id, rec.created_at);
+        }
+        if let Ok(mut cached) = last_games_arc.lock() {
+            if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+                g.last_save_backup_at = Some(rec.created_at);
+            }
+        }
+        let _ = app.emit(
+            "saves-backed-up",
+            serde_json::json!({
+                "game_id": game_id,
+                "title": game_title,
+                "created_at": rec.created_at,
+                "file_count": rec.file_count
+            }),
+        );
+    }
 }
 
 fn launch_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Result<(), String> {
@@ -567,6 +632,7 @@ fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Resul
     );
 
     refresh_tray_menu(app);
+    trigger_auto_save_backup(app, &state.persisted, &state.last_games, game_id);
     term_result.map(|_| ())
 }
 
@@ -755,6 +821,181 @@ async fn search_store_offers(query: String) -> Result<StoreSearchResponse, Strin
     tauri::async_runtime::spawn_blocking(move || store_search::search_all_stores(&query))
         .await
         .map_err(|e| format!("Falha ao pesquisar ofertas nas lojas: {}", e))
+}
+
+#[tauri::command]
+async fn get_free_games() -> Result<Vec<FreebieOffer>, String> {
+    tauri::async_runtime::spawn_blocking(store_search::fetch_free_games)
+        .await
+        .map_err(|e| format!("Falha ao consultar jogos grátis: {}", e))
+}
+
+#[tauri::command]
+fn add_wishlist_item(
+    input: WishlistInput,
+    state: State<AppState>,
+) -> Result<Vec<WishlistItem>, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::upsert_wishlist_item(&mut persisted, input)
+}
+
+#[tauri::command]
+fn update_wishlist_target(
+    id: String,
+    target_price_cents: Option<u64>,
+    state: State<AppState>,
+) -> Result<Vec<WishlistItem>, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::update_wishlist_target(&mut persisted, &id, target_price_cents)
+}
+
+#[tauri::command]
+fn remove_wishlist_item(id: String, state: State<AppState>) -> Result<Vec<WishlistItem>, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::remove_wishlist_item(&mut persisted, &id)
+}
+
+#[tauri::command]
+async fn check_wishlist_prices(state: State<'_, AppState>) -> Result<Vec<WishlistItem>, String> {
+    let items = state
+        .persisted
+        .lock()
+        .map(|p| p.wishlist.clone())
+        .map_err(|_| "Erro ao acessar Lista de Desejos".to_string())?;
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let checked = tauri::async_runtime::spawn_blocking(move || {
+        store_search::check_wishlist_prices(items)
+    })
+    .await
+    .map_err(|e| format!("Falha ao verificar preços da Lista de Desejos: {}", e))?;
+
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao salvar Lista de Desejos".to_string())?;
+    storage::replace_wishlist(&mut persisted, checked)
+}
+
+#[tauri::command]
+fn set_game_playtime(
+    game_id: String,
+    total_seconds: u64,
+    state: State<AppState>,
+) -> Result<u64, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    let saved = storage::set_manual_playtime(&mut persisted, &game_id, total_seconds)?;
+    if let Ok(mut cached) = state.last_games.lock() {
+        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+            g.playtime_seconds = saved;
+            g.playtime_source = "gamehub".to_string();
+        }
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+fn set_game_save_config(
+    game_id: String,
+    save_dir: Option<String>,
+    auto_backup: bool,
+    state: State<AppState>,
+) -> Result<LibrarySnapshot, String> {
+    let mut persisted = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro ao acessar estado".to_string())?;
+    storage::set_game_save_config(&mut persisted, &game_id, save_dir, auto_backup)?;
+    let running = running_start_map(&state.active_sessions);
+    let snapshot = scanners::build_library(&persisted, &running);
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn backup_game_saves(
+    game_id: String,
+    state: State<'_, AppState>,
+) -> Result<SaveBackupRecord, String> {
+    let save_dir = state
+        .persisted
+        .lock()
+        .ok()
+        .and_then(|p| p.game_meta.get(&game_id).and_then(|m| m.save_dir.clone()))
+        .ok_or_else(|| "Configure primeiro a pasta de saves deste jogo.".to_string())?;
+
+    let gid_clone = game_id.clone();
+    let rec = tauri::async_runtime::spawn_blocking(move || {
+        saves::backup_game_saves(&gid_clone, &save_dir)
+    })
+    .await
+    .map_err(|e| format!("Falha ao fazer backup de saves: {}", e))??;
+
+    if let Ok(mut persisted) = state.persisted.lock() {
+        let _ = storage::record_save_backup_time(&mut persisted, &game_id, rec.created_at);
+    }
+    if let Ok(mut cached) = state.last_games.lock() {
+        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+            g.last_save_backup_at = Some(rec.created_at);
+        }
+    }
+
+    Ok(rec)
+}
+
+#[tauri::command]
+fn list_game_save_backups(game_id: String) -> Vec<SaveBackupRecord> {
+    saves::list_game_save_backups(&game_id)
+}
+
+#[tauri::command]
+async fn restore_game_save_backup(
+    game_id: String,
+    filename: String,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let save_dir = state
+        .persisted
+        .lock()
+        .ok()
+        .and_then(|p| p.game_meta.get(&game_id).and_then(|m| m.save_dir.clone()))
+        .ok_or_else(|| "Configure primeiro a pasta de saves deste jogo.".to_string())?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        saves::restore_game_save_backup(&game_id, &filename, &save_dir)
+    })
+    .await
+    .map_err(|e| format!("Falha ao restaurar saves: {}", e))?
+}
+
+#[tauri::command]
+fn uninstall_game(game_id: String, state: State<AppState>) -> Result<String, String> {
+    let game = state
+        .last_games
+        .lock()
+        .map_err(|_| "Erro ao ler biblioteca".to_string())?
+        .iter()
+        .find(|g| g.id == game_id)
+        .cloned()
+        .ok_or_else(|| "Jogo não encontrado.".to_string())?;
+
+    uninstaller::uninstall_game(&game)
 }
 
 #[tauri::command]
@@ -1466,6 +1707,17 @@ pub fn run() {
             open_external_url,
             search_store_offers,
             open_store_offer,
+            get_free_games,
+            add_wishlist_item,
+            update_wishlist_target,
+            remove_wishlist_item,
+            check_wishlist_prices,
+            set_game_playtime,
+            set_game_save_config,
+            backup_game_saves,
+            list_game_save_backups,
+            restore_game_save_backup,
+            uninstall_game,
             toggle_favorite,
             toggle_hidden,
             set_game_status,

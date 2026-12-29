@@ -44,6 +44,11 @@
           <span class="nav-icon" data-ui-icon="shoppingBag"></span>
           <span class="nav-label">Pesquisar Ofertas</span>
         </button>
+        <button class="nav-item" data-filter="wishlist">
+          <span class="nav-icon" data-ui-icon="heart"></span>
+          <span class="nav-label">Lista de Desejos</span>
+          <span class="nav-badge" id="count-wishlist">0</span>
+        </button>
         <button class="nav-item hidden" id="nav-hidden-item" data-filter="hidden">
           <span class="nav-icon" data-ui-icon="eyeOff"></span>
           <span class="nav-label">Ocultos</span>
@@ -192,6 +197,26 @@
 
         <!-- Store Deals & Price Comparison View -->
         <div class="deals-view hidden" id="deals-view">
+          <!-- Weekly Freebies Radar -->
+          <div class="freebies-panel" id="freebies-panel">
+            <div class="freebies-header">
+              <div class="freebies-title-wrap">
+                <span class="freebies-icon" data-ui-icon="gift"></span>
+                <div>
+                  <div class="freebies-title">Radar de Jogos Grátis</div>
+                  <div class="freebies-sub">Jogos 100% gratuitos por tempo limitado na Epic Games e Steam</div>
+                </div>
+              </div>
+              <button type="button" class="btn-secondary btn-sm" id="btn-refresh-freebies">
+                <span data-ui-icon="refresh"></span>
+                <span>Atualizar</span>
+              </button>
+            </div>
+            <div class="freebies-strip" id="freebies-strip">
+              <div class="freebies-loading">Consultando jogos grátis da semana...</div>
+            </div>
+          </div>
+
           <div class="deals-search-panel">
             <form id="deals-search-form" class="deals-search-bar">
               <span class="deals-search-icon" data-ui-icon="search"></span>
@@ -232,6 +257,37 @@
           <div class="deals-best-banner hidden" id="deals-best-banner"></div>
           <div class="deals-status hidden" id="deals-status"></div>
           <div class="deals-grid" id="deals-results-grid"></div>
+        </div>
+
+        <!-- Wishlist & Price Drop Tracker View -->
+        <div class="wishlist-view hidden" id="wishlist-view">
+          <div class="wishlist-toolbar">
+            <form id="wishlist-add-form" class="wishlist-add-form">
+              <input
+                type="text"
+                id="wishlist-add-title"
+                required
+                placeholder="Nome do jogo para monitorar (ex.: Elden Ring, Baldur's Gate 3)..."
+                autocomplete="off"
+              />
+              <input
+                type="text"
+                id="wishlist-add-target"
+                class="wishlist-target-input"
+                placeholder="Meta R$ (opcional)"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn-primary">Adicionar</button>
+            </form>
+            <button type="button" class="btn-secondary" id="btn-wishlist-check">
+              <span data-ui-icon="refresh"></span>
+              <span>Verificar Preços</span>
+            </button>
+          </div>
+          <div class="wishlist-empty hidden" id="wishlist-empty">
+            Sua Lista de Desejos está vazia. Adicione um jogo acima ou clique no coração em "Pesquisar Ofertas" para monitorar promoções!
+          </div>
+          <div class="wishlist-grid" id="wishlist-grid"></div>
         </div>
 
         <!-- Empty State -->
@@ -307,7 +363,10 @@
           <span class="stat-value" id="drawer-stat-store">-</span>
         </div>
         <div class="stat-box">
-          <span class="stat-label">Tempo Jogado</span>
+          <div class="stat-label-row">
+            <span class="stat-label">Tempo Jogado</span>
+            <button type="button" class="btn-link btn-tiny" id="btn-drawer-edit-playtime">Editar</button>
+          </div>
           <span class="stat-value" id="drawer-stat-playtime">Não jogado</span>
         </div>
         <div class="stat-box">
@@ -335,6 +394,29 @@
         <div class="info-notes" id="drawer-notes"></div>
       </div>
 
+      <!-- Cloud Save Backup Manager (Great for External / Non-Cloud Games!) -->
+      <div class="drawer-info-block drawer-saves-block">
+        <div class="info-label-row">
+          <div class="info-label">Backup de Saves (Nuvem / Local)</div>
+          <button type="button" class="btn-link" id="btn-drawer-pick-save-dir">Selecionar Pasta</button>
+        </div>
+        <div class="info-path" id="drawer-save-dir">Nenhuma pasta de saves vinculada</div>
+        <div class="saves-controls hidden" id="drawer-saves-controls">
+          <label class="saves-auto-toggle">
+            <input type="checkbox" id="toggle-drawer-auto-save" checked />
+            <span>Backup automático ao fechar o jogo</span>
+          </label>
+          <div class="saves-action-row">
+            <button type="button" class="btn-primary btn-sm full-width" id="btn-drawer-backup-save">
+              <span data-ui-icon="save"></span>
+              <span>Salvar Backup Agora</span>
+            </button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-drawer-clear-save-dir" title="Desvincular pasta">Limpar</button>
+          </div>
+          <div class="saves-list" id="drawer-saves-list"></div>
+        </div>
+      </div>
+
       <!-- Universal Edit Launcher Actions -->
       <div class="drawer-manual-actions" id="drawer-edit-actions">
         <button class="btn-secondary full-width" id="btn-drawer-edit">
@@ -348,6 +430,10 @@
         <button class="btn-secondary" id="btn-drawer-hide" title="Ocultar ou restaurar jogo na biblioteca">
           <span data-ui-icon="eyeOff"></span>
           <span id="btn-drawer-hide-label">Ocultar</span>
+        </button>
+        <button class="btn-secondary" id="btn-drawer-uninstall" title="Abrir desinstalador oficial do jogo">
+          <span data-ui-icon="trash"></span>
+          <span>Desinstalar</span>
         </button>
         <button class="btn-danger hidden" id="btn-drawer-delete" title="Remover jogo externo">
           <span data-ui-icon="trash"></span>
@@ -608,6 +694,38 @@
           <button type="button" class="btn-primary hidden" id="btn-portable-import">Importar Selecionados</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Manual Playtime Edit Modal -->
+  <div class="modal-backdrop hidden" id="playtime-backdrop">
+    <div class="modal-card modal-compact" role="dialog" aria-modal="true" aria-labelledby="playtime-modal-title">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-store-icon accent-tint" data-ui-icon="clock"></span>
+          <div>
+            <h2 id="playtime-modal-title">Ajustar Tempo Jogado</h2>
+            <p class="modal-subtitle" id="playtime-modal-game">Defina manualmente o total de horas e minutos</p>
+          </div>
+        </div>
+        <button class="modal-close" id="btn-playtime-close"><span data-ui-icon="close"></span></button>
+      </div>
+      <form id="playtime-form" class="modal-form">
+        <div class="playtime-inputs-grid">
+          <label class="field">
+            <span>Horas</span>
+            <input type="number" id="playtime-hours-input" min="0" max="99999" value="0" required />
+          </label>
+          <label class="field">
+            <span>Minutos</span>
+            <input type="number" id="playtime-minutes-input" min="0" max="59" value="0" required />
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btn-playtime-cancel">Cancelar</button>
+          <button type="submit" class="btn-primary">Salvar Tempo</button>
+        </div>
+      </form>
     </div>
   </div>
 

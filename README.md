@@ -5,7 +5,8 @@ Launcher unificado de jogos para Windows desenvolvido em **Rust + Tauri v2** (se
 ## Principais Recursos
 
 - **Catálogo embutido com 50 lojas e launchers:** detecção automática em Rust para **Steam**, **Epic Games (v1 e v2)**, **Xbox / Microsoft Store**, **Ubisoft Connect**, **EA App**, **Rockstar Games**, **GOG Galaxy**, **Riot Games**, **Battle.net**, **Roblox** e mais de 40 outras plataformas.
-- **Guia "Pesquisar Ofertas" (Comparador de Preços em BRL):** pesquise qualquer jogo simultaneamente na **Steam**, **Epic Games**, **Nuuvem**, **Ubisoft Store**, **GOG** e **Xbox / Microsoft Store**, exibindo apenas lojas onde o jogo está à venda, preço original riscado + preço promocional + data limite da promoção, destaque de **Menor Preço** e abertura inteligente direto no launcher instalado (ou no site oficial caso não esteja instalado).
+- **Guia "Pesquisar Ofertas" + Radar de Jogos Grátis + Lista de Desejos:** pesquise qualquer jogo simultaneamente na **Steam**, **Epic Games**, **Nuuvem**, **Ubisoft Store**, **GOG** e **Xbox / Microsoft Store** com preços em BRL, acompanhe **jogos 100% grátis da semana** (Epic Games e Steam) e monitore sua **Lista de Desejos** com alertas de meta de preço.
+- **Backup Automático de Saves (Nuvem/Local), Edição de Horas & Desinstalador:** vincule a pasta de saves de jogos externos/portáteis para fazer snapshot automático (sincronizado via OneDrive) ao fechar o jogo com restauração em 1 clique, ajuste horas jogadas manualmente e acione o desinstalador oficial direto pelo GameHub.
 - **Organização completa da biblioteca:**
   - **Ocultar jogos:** esconda ferramentas da Steam, betas ou jogos indesejados e restaure quando quiser pela aba **Ocultos**.
   - **Coleções personalizadas e Status (Backlog):** crie tags próprias e marque jogos como *Jogando*, *Zerado*, *Co-op*, *Pausado* ou *Backlog*.

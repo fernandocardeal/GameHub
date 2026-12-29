@@ -15,6 +15,7 @@ const STATIC_FILTER_TITLES = {
   recent: "Jogados Recentemente",
   stats: "Estatísticas da Biblioteca",
   deals: "Pesquisar Ofertas nas Lojas",
+  wishlist: "Lista de Desejos",
   hidden: "Jogos Ocultos",
   external: "Jogos Externos",
 };
@@ -56,6 +57,11 @@ const state = {
   dealsSort: "relevance",
   dealsOnlyPromo: false,
   dealsLoading: false,
+  freebies: null,
+  freebiesLoading: false,
+  wishlist: [],
+  wishlistChecking: false,
+  playtimeEditGameId: null,
   settings: {
     theme: "obsidian",
     view_mode: "grid",
@@ -93,6 +99,15 @@ const el = {
   dealsBestBanner: document.getElementById("deals-best-banner"),
   dealsStatus: document.getElementById("deals-status"),
   dealsResultsGrid: document.getElementById("deals-results-grid"),
+  freebiesStrip: document.getElementById("freebies-strip"),
+  btnRefreshFreebies: document.getElementById("btn-refresh-freebies"),
+  wishlistView: document.getElementById("wishlist-view"),
+  wishlistAddForm: document.getElementById("wishlist-add-form"),
+  wishlistAddTitle: document.getElementById("wishlist-add-title"),
+  wishlistAddTarget: document.getElementById("wishlist-add-target"),
+  btnWishlistCheck: document.getElementById("btn-wishlist-check"),
+  wishlistEmpty: document.getElementById("wishlist-empty"),
+  wishlistGrid: document.getElementById("wishlist-grid"),
   emptyState: document.getElementById("empty-state"),
   emptyIcon: document.getElementById("empty-icon"),
   emptyTitle: document.getElementById("empty-title"),
@@ -179,6 +194,22 @@ const el = {
   btnDrawerStorePage: document.getElementById("btn-drawer-store-page"),
   btnDrawerHide: document.getElementById("btn-drawer-hide"),
   btnDrawerHideLabel: document.getElementById("btn-drawer-hide-label"),
+  btnDrawerUninstall: document.getElementById("btn-drawer-uninstall"),
+  btnDrawerEditPlaytime: document.getElementById("btn-drawer-edit-playtime"),
+  btnDrawerPickSaveDir: document.getElementById("btn-drawer-pick-save-dir"),
+  drawerSaveDir: document.getElementById("drawer-save-dir"),
+  drawerSavesControls: document.getElementById("drawer-saves-controls"),
+  toggleDrawerAutoSave: document.getElementById("toggle-drawer-auto-save"),
+  btnDrawerBackupSave: document.getElementById("btn-drawer-backup-save"),
+  btnDrawerClearSaveDir: document.getElementById("btn-drawer-clear-save-dir"),
+  drawerSavesList: document.getElementById("drawer-saves-list"),
+  playtimeBackdrop: document.getElementById("playtime-backdrop"),
+  playtimeModalGame: document.getElementById("playtime-modal-game"),
+  playtimeForm: document.getElementById("playtime-form"),
+  playtimeHoursInput: document.getElementById("playtime-hours-input"),
+  playtimeMinutesInput: document.getElementById("playtime-minutes-input"),
+  btnPlaytimeClose: document.getElementById("btn-playtime-close"),
+  btnPlaytimeCancel: document.getElementById("btn-playtime-cancel"),
   drawerStatStore: document.getElementById("drawer-stat-store"),
   drawerStatPlaytime: document.getElementById("drawer-stat-playtime"),
   drawerStatPlays: document.getElementById("drawer-stat-plays"),
@@ -412,7 +443,7 @@ function renderDynamicSidebarStores() {
   });
 
   const isSpecial =
-    ["all", "favorites", "recent", "stats", "deals", "hidden"].includes(state.filter) ||
+    ["all", "favorites", "recent", "stats", "deals", "wishlist", "hidden"].includes(state.filter) ||
     state.filter.startsWith("status:") ||
     state.filter.startsWith("tag:");
 
@@ -442,12 +473,18 @@ function selectFilter(filterId) {
   syncSidebarActiveState();
   if (filterId === "stats") {
     el.dealsView.classList.add("hidden");
+    el.wishlistView.classList.add("hidden");
     renderStatsView();
   } else if (filterId === "deals") {
+    el.wishlistView.classList.add("hidden");
     openDealsView();
+  } else if (filterId === "wishlist") {
+    el.dealsView.classList.add("hidden");
+    openWishlistView();
   } else {
     el.statsDashboard.classList.add("hidden");
     el.dealsView.classList.add("hidden");
+    el.wishlistView.classList.add("hidden");
     el.gamesContainer.classList.remove("hidden");
     renderLibrary();
   }
@@ -596,6 +633,7 @@ function applySnapshot(snapshot, triggerBackgroundSizing = true) {
   state.storeCounts = snapshot.store_counts || {};
   state.collections = snapshot.collections || [];
   state.portableFolders = snapshot.portable_folders || [];
+  state.wishlist = snapshot.wishlist || state.wishlist;
   state.storageInfo = snapshot.storage_info || state.storageInfo;
   state.scanDurationMs = snapshot.scan_duration_ms || 0;
   state.coversDir = snapshot.covers_dir || "";
@@ -620,6 +658,8 @@ function applySnapshot(snapshot, triggerBackgroundSizing = true) {
     renderStatsView();
   } else if (state.filter === "deals") {
     openDealsView(false);
+  } else if (state.filter === "wishlist") {
+    openWishlistView();
   } else {
     renderLibrary();
   }
@@ -685,6 +725,7 @@ function updateCounts() {
   setCount("count-favorites", favs);
   setCount("count-recent", recents);
   setCount("count-hidden", hiddenCount);
+  updateWishlistBadge();
 
   el.navHiddenItem.classList.toggle("hidden", hiddenCount === 0 && state.filter !== "hidden");
   if (hiddenCount === 0 && state.filter === "hidden") {
@@ -863,10 +904,11 @@ function renderSpotlightBanner() {
 }
 
 function renderLibrary() {
-  if (state.filter === "stats" || state.filter === "deals") return;
+  if (state.filter === "stats" || state.filter === "deals" || state.filter === "wishlist") return;
 
   el.statsDashboard.classList.add("hidden");
   el.dealsView.classList.add("hidden");
+  el.wishlistView.classList.add("hidden");
   el.gamesContainer.classList.remove("hidden");
 
   const filtered = getFilteredGames();
@@ -1237,12 +1279,115 @@ async function renderStatsView() {
   }
 }
 
+function updateWishlistBadge() {
+  const list = state.wishlist || [];
+  const alerts = list.filter((w) => w.alert_triggered).length;
+  const node = document.getElementById("count-wishlist");
+  if (!node) return;
+  node.textContent = alerts > 0 ? `${alerts} !` : String(list.length);
+  node.classList.toggle("has-alert", alerts > 0);
+  node.title =
+    alerts > 0
+      ? `${alerts} ${alerts === 1 ? "jogo em oferta ou na meta" : "jogos em oferta ou na meta"}`
+      : `${list.length} na Lista de Desejos`;
+}
+
+function parseBrlInputToCents(raw) {
+  const clean = String(raw || "")
+    .replace(/R\$/gi, "")
+    .replace(/\s+/g, "")
+    .trim();
+  if (!clean) return null;
+  const normalized = clean.includes(",")
+    ? clean.replace(/\./g, "").replace(",", ".")
+    : clean;
+  const val = Number(normalized);
+  if (!Number.isFinite(val) || val <= 0) return null;
+  return Math.round(val * 100);
+}
+
+function isOfferInWishlist(title) {
+  const norm = String(title || "").trim().toLowerCase();
+  return (state.wishlist || []).some((w) => w.title.trim().toLowerCase() === norm);
+}
+
+async function loadFreebies(force = false) {
+  if (state.freebiesLoading) return;
+  if (state.freebies !== null && !force) {
+    renderFreebies();
+    return;
+  }
+  state.freebiesLoading = true;
+  el.btnRefreshFreebies.disabled = true;
+  el.freebiesStrip.innerHTML = `<div class="freebies-loading">Consultando jogos grátis da semana...</div>`;
+  try {
+    state.freebies = await api.getFreeGames();
+    renderFreebies();
+  } catch (err) {
+    el.freebiesStrip.innerHTML = `<div class="freebies-loading">Não foi possível consultar jogos grátis agora.</div>`;
+  } finally {
+    state.freebiesLoading = false;
+    el.btnRefreshFreebies.disabled = false;
+  }
+}
+
+function renderFreebies() {
+  const list = state.freebies || [];
+  el.freebiesStrip.innerHTML = "";
+  if (list.length === 0) {
+    el.freebiesStrip.innerHTML = `<div class="freebies-loading">Nenhum jogo 100% gratuito por tempo limitado encontrado agora.</div>`;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const item of list) {
+    const color = storeColor(item.store_id);
+    const icon = storeIcon(item.store_id);
+    const card = document.createElement("div");
+    card.className = "freebie-card";
+    card.title = item.launcher_installed && item.launcher_uri
+      ? `Abrir ${item.title} no launcher ${item.store_name}`
+      : `Resgatar ${item.title} no site da ${item.store_name}`;
+    card.innerHTML = `
+      <div class="freebie-thumb" style="color: ${color}">
+        ${item.image_url ? `<img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.title)}" loading="lazy" />` : icon}
+      </div>
+      <div class="freebie-info">
+        <div class="freebie-tag-row">
+          <span class="freebie-status-tag ${item.status === "active" ? "active" : "upcoming"}">
+            ${item.status === "active" ? "Grátis Agora" : "Em Breve"}
+          </span>
+          <span class="freebie-store-mini">${escapeHtml(item.store_name)}</span>
+        </div>
+        <div class="freebie-name">${escapeHtml(item.title)}</div>
+        <div class="freebie-date">${escapeHtml(item.date_label)}</div>
+      </div>
+    `;
+    card.addEventListener("click", () => {
+      handleOpenStoreOffer(
+        {
+          title: item.title,
+          store_name: item.store_name,
+          launcher_uri: item.launcher_uri,
+          launcher_installed: item.launcher_installed,
+          web_url: item.web_url,
+        },
+        true
+      );
+    });
+    frag.appendChild(card);
+  }
+  el.freebiesStrip.appendChild(frag);
+}
+
 function openDealsView(autoFocus = true) {
   el.spotlightBanner.classList.add("hidden");
   el.gamesContainer.classList.add("hidden");
   el.emptyState.classList.add("hidden");
   el.statsDashboard.classList.add("hidden");
+  el.wishlistView.classList.add("hidden");
   el.dealsView.classList.remove("hidden");
+
+  loadFreebies(false);
 
   el.currentViewTitle.textContent = "Pesquisar Ofertas nas Lojas";
   if (state.dealsResponse) {
@@ -1456,6 +1601,7 @@ function renderDealsResults() {
     const primaryLabel = canOpenLauncher
       ? `Abrir na ${offer.store_name.split(" / ")[0]}`
       : `Comprar na ${offer.store_name.split(" / ")[0]}`;
+    const inWish = isOfferInWishlist(offer.title);
 
     const card = document.createElement("article");
     card.className = `deal-card${isBest ? " is-best" : ""}`;
@@ -1483,6 +1629,9 @@ function renderDealsResults() {
             ${UI_ICONS.externalLink}
             <span>${escapeHtml(primaryLabel)}</span>
           </button>
+          <button type="button" class="btn-secondary btn-deal-wish${inWish ? " saved" : ""}" title="${inWish ? "Salvo na Lista de Desejos" : "Salvar na Lista de Desejos"}">
+            ${inWish ? UI_ICONS.heartFilled : UI_ICONS.heart}
+          </button>
           ${
             canOpenLauncher
               ? `<button type="button" class="btn-secondary btn-deal-web" title="Abrir página no navegador">${UI_ICONS.globe}</button>`
@@ -1506,6 +1655,30 @@ function renderDealsResults() {
     card.querySelector(".btn-deal-primary").addEventListener("click", () => {
       handleOpenStoreOffer(offer, true);
     });
+    card.querySelector(".btn-deal-wish").addEventListener("click", async () => {
+      try {
+        state.wishlist = await api.addWishlistItem({
+          title: offer.title,
+          query: state.dealsQuery || offer.title,
+          image_url: offer.image_url || null,
+          target_price_cents: null,
+          best_price_cents: offer.final_price_cents,
+          best_original_cents: offer.original_price_cents,
+          best_discount_percent: offer.discount_percent,
+          best_store_id: offer.store_id,
+          best_store_name: offer.store_name,
+          best_web_url: offer.web_url,
+          best_launcher_uri: offer.launcher_uri || null,
+          best_launcher_installed: Boolean(offer.launcher_installed),
+          best_sale_end_label: offer.sale_end_label || null,
+        });
+        updateWishlistBadge();
+        renderDealsResults();
+        showToast(`"${offer.title}" salvo na Lista de Desejos!`);
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
     const webBtn = card.querySelector(".btn-deal-web");
     if (webBtn) {
       webBtn.addEventListener("click", () => {
@@ -1517,6 +1690,262 @@ function renderDealsResults() {
   }
 
   el.dealsResultsGrid.appendChild(frag);
+}
+
+// ============================================================
+// WISHLIST & PRICE ALERT TRACKER VIEW
+// ============================================================
+
+function openWishlistView() {
+  el.spotlightBanner.classList.add("hidden");
+  el.gamesContainer.classList.add("hidden");
+  el.emptyState.classList.add("hidden");
+  el.statsDashboard.classList.add("hidden");
+  el.dealsView.classList.add("hidden");
+  el.wishlistView.classList.remove("hidden");
+
+  renderWishlistView();
+}
+
+function renderWishlistView() {
+  const list = state.wishlist || [];
+  const alertsCount = list.filter((w) => w.alert_triggered).length;
+  el.currentViewTitle.textContent = "Lista de Desejos";
+  el.currentViewMeta.textContent =
+    alertsCount > 0
+      ? `${list.length} jogos monitorados | ${alertsCount} em oferta ou na meta!`
+      : `${list.length} ${list.length === 1 ? "jogo monitorado" : "jogos monitorados"}`;
+
+  el.wishlistEmpty.classList.toggle("hidden", list.length > 0);
+  el.wishlistGrid.innerHTML = "";
+  if (list.length === 0) return;
+
+  const sorted = [...list].sort((a, b) => Number(b.alert_triggered) - Number(a.alert_triggered));
+  const frag = document.createDocumentFragment();
+
+  for (const item of sorted) {
+    const targetHit =
+      item.target_price_cents &&
+      item.best_price_cents !== null &&
+      item.best_price_cents !== undefined &&
+      item.best_price_cents <= item.target_price_cents;
+    const isPromo = item.best_discount_percent > 0;
+    const alertLabel = targetHit
+      ? "Meta de Preço Atingida"
+      : isPromo
+      ? `Em Promoção (-${item.best_discount_percent}%)`
+      : null;
+
+    const priceHtml =
+      item.best_price_cents === null || item.best_price_cents === undefined
+        ? `<div class="deal-price-row"><span class="deal-edition">Clique em "Verificar Preços" para buscar nas lojas</span></div>`
+        : isPromo && item.best_original_cents > item.best_price_cents
+        ? `
+          <div class="deal-price-row">
+            <div class="deal-price-values">
+              <span class="deal-price-old">${escapeHtml(formatBrlCents(item.best_original_cents))}</span>
+              <span class="deal-price-final promo">${escapeHtml(formatBrlCents(item.best_price_cents))}</span>
+            </div>
+            <span class="deal-discount-badge">-${item.best_discount_percent}%</span>
+          </div>
+          <div class="deal-edition">Menor preço em ${escapeHtml(item.best_store_name || "Loja")}${
+            item.best_sale_end_label ? ` | ${escapeHtml(item.best_sale_end_label)}` : ""
+          }</div>
+        `
+        : `
+          <div class="deal-price-row">
+            <span class="deal-price-final">${item.best_price_cents === 0 ? "Gratuito" : escapeHtml(formatBrlCents(item.best_price_cents))}</span>
+            <span class="deal-edition">${escapeHtml(item.best_store_name || "")}</span>
+          </div>
+        `;
+
+    const targetValue = item.target_price_cents
+      ? (item.target_price_cents / 100).toFixed(2).replace(".", ",")
+      : "";
+
+    const card = document.createElement("article");
+    card.className = `wish-card${item.alert_triggered ? " alert-hit" : ""}`;
+    card.innerHTML = `
+      <div class="wish-top">
+        <div class="wish-thumb">
+          ${item.image_url ? `<img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.title)}" loading="lazy" />` : UI_ICONS.heart}
+        </div>
+        <div class="wish-head-copy">
+          <div class="wish-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+          ${alertLabel ? `<span class="wish-alert-pill">${escapeHtml(alertLabel)}</span>` : ""}
+        </div>
+      </div>
+
+      <div class="deal-pricing-box">${priceHtml}</div>
+
+      <div class="wish-target-row">
+        <span>Meta de alerta (R$):</span>
+        <div class="wish-target-inline">
+          <input type="text" class="wish-target-edit" value="${escapeHtml(targetValue)}" placeholder="Sem meta" />
+          <button type="button" class="btn-secondary btn-sm btn-wish-save-target">Salvar</button>
+        </div>
+      </div>
+
+      <div class="wish-actions">
+        ${
+          item.best_web_url
+            ? `<button type="button" class="btn-primary btn-wish-buy">${UI_ICONS.externalLink}<span>Abrir Oferta</span></button>`
+            : ""
+        }
+        <button type="button" class="btn-secondary btn-wish-compare">Comparar Lojas</button>
+        <button type="button" class="btn-ghost btn-wish-remove" title="Remover da Lista de Desejos">${UI_ICONS.trash}</button>
+      </div>
+    `;
+
+    const buyBtn = card.querySelector(".btn-wish-buy");
+    if (buyBtn) {
+      buyBtn.addEventListener("click", () => {
+        handleOpenStoreOffer(
+          {
+            title: item.title,
+            store_name: item.best_store_name || "Loja",
+            launcher_uri: item.best_launcher_uri,
+            launcher_installed: item.best_launcher_installed,
+            web_url: item.best_web_url,
+          },
+          true
+        );
+      });
+    }
+
+    card.querySelector(".btn-wish-compare").addEventListener("click", () => {
+      selectFilter("deals");
+      runDealsSearch(item.query || item.title);
+    });
+
+    card.querySelector(".btn-wish-save-target").addEventListener("click", async () => {
+      const raw = card.querySelector(".wish-target-edit").value;
+      const cents = parseBrlInputToCents(raw);
+      try {
+        state.wishlist = await api.updateWishlistTarget(item.id, cents);
+        updateWishlistBadge();
+        renderWishlistView();
+        showToast(cents ? `Meta de alerta definida: ${formatBrlCents(cents)}` : "Meta de preço removida.");
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    card.querySelector(".btn-wish-remove").addEventListener("click", async () => {
+      try {
+        state.wishlist = await api.removeWishlistItem(item.id);
+        updateWishlistBadge();
+        renderWishlistView();
+        showToast(`"${item.title}" removido da Lista de Desejos.`);
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    frag.appendChild(card);
+  }
+
+  el.wishlistGrid.appendChild(frag);
+}
+
+async function runCheckWishlistPrices(silent = false) {
+  if (state.wishlistChecking || !state.wishlist || state.wishlist.length === 0) return;
+  state.wishlistChecking = true;
+  el.btnWishlistCheck.disabled = true;
+  if (!silent) showToast("Verificando preços da Lista de Desejos nas lojas...");
+
+  try {
+    state.wishlist = await api.checkWishlistPrices();
+    updateWishlistBadge();
+    if (state.filter === "wishlist") renderWishlistView();
+    const hits = state.wishlist.filter((w) => w.alert_triggered);
+    if (hits.length > 0) {
+      showToast(
+        hits.length === 1
+          ? `Alerta na Lista de Desejos: "${hits[0].title}" está em oferta!`
+          : `Alerta na Lista de Desejos: ${hits.length} jogos em oferta ou na meta!`
+      );
+    } else if (!silent) {
+      showToast("Preços da Lista de Desejos atualizados!");
+    }
+  } catch (err) {
+    if (!silent) showToast(String(err), true);
+  } finally {
+    state.wishlistChecking = false;
+    el.btnWishlistCheck.disabled = false;
+  }
+}
+
+// ============================================================
+// MANUAL PLAYTIME EDIT, SAVE BACKUPS & UNINSTALL
+// ============================================================
+
+function openPlaytimeModal(game) {
+  state.playtimeEditGameId = game.id;
+  const totalMins = Math.floor((game.playtime_seconds || 0) / 60);
+  el.playtimeModalGame.textContent = game.title;
+  el.playtimeHoursInput.value = String(Math.floor(totalMins / 60));
+  el.playtimeMinutesInput.value = String(totalMins % 60);
+  el.playtimeBackdrop.classList.remove("hidden");
+  setTimeout(() => el.playtimeHoursInput.focus(), 40);
+}
+
+function closePlaytimeModal() {
+  state.playtimeEditGameId = null;
+  el.playtimeBackdrop.classList.add("hidden");
+}
+
+async function refreshDrawerSaveBackups(game) {
+  if (!game.save_dir) {
+    el.drawerSaveDir.textContent = "Nenhuma pasta de saves vinculada";
+    el.drawerSavesControls.classList.add("hidden");
+    el.drawerSavesList.innerHTML = "";
+    return;
+  }
+  el.drawerSaveDir.textContent = game.save_dir;
+  el.toggleDrawerAutoSave.checked = game.auto_backup_saves !== false;
+  el.drawerSavesControls.classList.remove("hidden");
+
+  try {
+    const backups = await api.listGameSaveBackups(game.id);
+    el.drawerSavesList.innerHTML = "";
+    if (!backups || backups.length === 0) {
+      el.drawerSavesList.innerHTML = `<span class="tags-empty-hint">Nenhum backup salvo ainda.</span>`;
+      return;
+    }
+    for (const snap of backups) {
+      const dt = snap.created_at ? new Date(snap.created_at * 1000).toLocaleString("pt-BR") : "-";
+      const row = document.createElement("div");
+      row.className = "save-snap-row";
+      row.innerHTML = `
+        <div class="save-snap-meta">
+          <strong>${escapeHtml(dt)}</strong>
+          <span class="save-snap-sub">${snap.file_count} arquivos | ${escapeHtml(formatBytes(snap.size_bytes))}</span>
+        </div>
+        <button type="button" class="btn-secondary btn-sm btn-restore-snap">Restaurar</button>
+      `;
+      row.querySelector(".btn-restore-snap").addEventListener("click", async () => {
+        try {
+          const count = await api.restoreGameSaveBackup(game.id, snap.filename);
+          showToast(`Save restaurado com sucesso (${count} arquivos)!`);
+        } catch (err) {
+          showToast(String(err), true);
+        }
+      });
+      el.drawerSavesList.appendChild(row);
+    }
+  } catch {
+    el.drawerSavesList.innerHTML = "";
+  }
+}
+
+async function handleUninstallGame(game) {
+  try {
+    const msg = await api.uninstallGame(game.id);
+    showToast(msg);
+  } catch (err) {
+    showToast(String(err), true);
+  }
 }
 
 // ============================================================
@@ -1698,6 +2127,7 @@ function renderDrawer(game) {
   }
 
   el.btnDrawerDelete.classList.toggle("hidden", !game.is_manual);
+  refreshDrawerSaveBackups(game);
 
   el.drawerHero.style.backgroundImage = "";
   const artPath = game.has_custom_cover ? game.cover_path : game.hero_path || game.cover_path;
@@ -2406,9 +2836,20 @@ function handleContextMenu(e) {
 
       items.push({ type: "divider" });
       items.push({
+        label: "Ajustar Horas Jogadas",
+        icon: UI_ICONS.clock,
+        action: () => openPlaytimeModal(game),
+      });
+      items.push({
         label: game.is_hidden ? "Restaurar na Biblioteca" : "Ocultar da Biblioteca",
         icon: game.is_hidden ? UI_ICONS.eye : UI_ICONS.eyeOff,
         action: () => handleToggleHidden(game),
+      });
+      items.push({
+        label: "Desinstalar Jogo",
+        icon: UI_ICONS.trash,
+        variant: "danger",
+        action: () => handleUninstallGame(game),
       });
 
       if (game.is_manual) {
@@ -2673,6 +3114,7 @@ function isAnyModalOpen() {
     !el.rouletteBackdrop.classList.contains("hidden") ||
     !el.portableBackdrop.classList.contains("hidden") ||
     !el.collectionBackdrop.classList.contains("hidden") ||
+    !el.playtimeBackdrop.classList.contains("hidden") ||
     !el.changelogBackdrop.classList.contains("hidden")
   );
 }
@@ -2682,6 +3124,7 @@ function closeTopOverlay() {
   if (!el.coverSearchBackdrop.classList.contains("hidden")) { closeOnlineCoverBrowser(); return true; }
   if (!el.changelogBackdrop.classList.contains("hidden")) { closeChangelogModal(); return true; }
   if (!el.collectionBackdrop.classList.contains("hidden")) { closeCollectionModal(); return true; }
+  if (!el.playtimeBackdrop.classList.contains("hidden")) { closePlaytimeModal(); return true; }
   if (!el.portableBackdrop.classList.contains("hidden")) { closePortableModal(); return true; }
   if (!el.rouletteBackdrop.classList.contains("hidden")) { closeRouletteModal(); return true; }
   if (!el.settingsBackdrop.classList.contains("hidden")) { closeSettingsModal(); return true; }
@@ -2735,8 +3178,131 @@ function bindEvents() {
   el.searchInput.addEventListener("input", () => {
     state.search = el.searchInput.value;
     el.searchClear.classList.toggle("hidden", !state.search);
-    if (state.filter === "stats" || state.filter === "deals") selectFilter("all");
+    if (state.filter === "stats" || state.filter === "deals" || state.filter === "wishlist") selectFilter("all");
     else renderLibrary();
+  });
+
+  // Freebies Radar & Wishlist Events
+  el.btnRefreshFreebies.addEventListener("click", () => loadFreebies(true));
+  el.btnWishlistCheck.addEventListener("click", () => runCheckWishlistPrices(false));
+  el.wishlistAddForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = el.wishlistAddTitle.value.trim();
+    if (!title) return;
+    const targetCents = parseBrlInputToCents(el.wishlistAddTarget.value);
+    try {
+      state.wishlist = await api.addWishlistItem({
+        title,
+        query: title,
+        image_url: null,
+        target_price_cents: targetCents,
+        best_price_cents: null,
+        best_original_cents: null,
+        best_discount_percent: 0,
+        best_store_id: null,
+        best_store_name: null,
+        best_web_url: null,
+        best_launcher_uri: null,
+        best_launcher_installed: false,
+        best_sale_end_label: null,
+      });
+      el.wishlistAddTitle.value = "";
+      el.wishlistAddTarget.value = "";
+      updateWishlistBadge();
+      renderWishlistView();
+      showToast(`"${title}" adicionado! Buscando menor preço nas lojas...`);
+      await runCheckWishlistPrices(true);
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  });
+
+  // Playtime Edit Modal Events
+  el.btnDrawerEditPlaytime.addEventListener("click", () => {
+    const g = state.games.find((x) => x.id === state.selectedGameId);
+    if (g) openPlaytimeModal(g);
+  });
+  el.btnPlaytimeClose.addEventListener("click", closePlaytimeModal);
+  el.btnPlaytimeCancel.addEventListener("click", closePlaytimeModal);
+  el.playtimeBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.playtimeBackdrop) closePlaytimeModal();
+  });
+  el.playtimeForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const gid = state.playtimeEditGameId;
+    if (!gid) return;
+    const hrs = Math.max(0, parseInt(el.playtimeHoursInput.value, 10) || 0);
+    const mins = Math.max(0, Math.min(59, parseInt(el.playtimeMinutesInput.value, 10) || 0));
+    const totalSecs = hrs * 3600 + mins * 60;
+    try {
+      const saved = await api.setGamePlaytime(gid, totalSecs);
+      const g = state.games.find((x) => x.id === gid);
+      if (g) {
+        g.playtime_seconds = saved;
+        g.playtime_source = "gamehub";
+      }
+      closePlaytimeModal();
+      renderLibrary();
+      if (g && state.selectedGameId === gid) renderDrawer(g);
+      showToast(`Tempo jogado atualizado para ${formatPlaytime(saved, "0 min")}!`);
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  });
+
+  // Save Backup Events in Detail Drawer
+  el.btnDrawerPickSaveDir.addEventListener("click", async () => {
+    const g = state.games.find((x) => x.id === state.selectedGameId);
+    if (!g) return;
+    try {
+      const folder = await api.pickFolder();
+      if (!folder) return;
+      const snapshot = await api.setGameSaveConfig(g.id, folder, true);
+      applySnapshot(snapshot, false);
+      showToast("Pasta de saves vinculada! Backup automático ativado.");
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  });
+  el.toggleDrawerAutoSave.addEventListener("change", async () => {
+    const g = state.games.find((x) => x.id === state.selectedGameId);
+    if (!g || !g.save_dir) return;
+    try {
+      const snapshot = await api.setGameSaveConfig(g.id, g.save_dir, el.toggleDrawerAutoSave.checked);
+      applySnapshot(snapshot, false);
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  });
+  el.btnDrawerBackupSave.addEventListener("click", async () => {
+    const g = state.games.find((x) => x.id === state.selectedGameId);
+    if (!g) return;
+    el.btnDrawerBackupSave.disabled = true;
+    try {
+      const rec = await api.backupGameSaves(g.id);
+      g.last_save_backup_at = rec.created_at;
+      await refreshDrawerSaveBackups(g);
+      showToast(`Backup de saves concluído (${rec.file_count} arquivos)!`);
+    } catch (err) {
+      showToast(String(err), true);
+    } finally {
+      el.btnDrawerBackupSave.disabled = false;
+    }
+  });
+  el.btnDrawerClearSaveDir.addEventListener("click", async () => {
+    const g = state.games.find((x) => x.id === state.selectedGameId);
+    if (!g) return;
+    try {
+      const snapshot = await api.setGameSaveConfig(g.id, null, true);
+      applySnapshot(snapshot, false);
+      showToast("Pasta de saves desvinculada.");
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  });
+  el.btnDrawerUninstall.addEventListener("click", () => {
+    const g = state.games.find((x) => x.id === state.selectedGameId);
+    if (g) handleUninstallGame(g);
   });
 
   // Store Deals Search
@@ -3286,7 +3852,7 @@ function initGamepad() {
     isModalOpen: () => isAnyModalOpen(),
     isDrawerOpen: () => !el.detailDrawer.classList.contains("hidden"),
     isRouletteOpen: () => !el.rouletteBackdrop.classList.contains("hidden"),
-    isStatsView: () => state.filter === "stats" || state.filter === "deals",
+    isStatsView: () => state.filter === "stats" || state.filter === "deals" || state.filter === "wishlist",
     isListView: () => state.settings.view_mode === "list",
     closeTopOverlay,
     openRoulette: openRouletteModal,
@@ -3363,9 +3929,25 @@ api.onPlaytimeChanged((payload) => {
   }
 });
 
+api.onSavesBackedUp((payload) => {
+  showToast(`Save de ${payload.title} sincronizado (${payload.file_count} arquivos)!`);
+  if (state.selectedGameId === payload.game_id) {
+    const g = state.games.find((x) => x.id === payload.game_id);
+    if (g) refreshDrawerSaveBackups(g);
+  }
+});
+
 setInterval(updateLiveSessionTimers, 1000);
 refreshLibrary(false);
 api.getAppVersion().then((v) => {
   if (v) el.settingsVersionLabel.textContent = `GameHub v${v}`;
 }).catch(() => {});
 setTimeout(() => checkUpdates(false), 1800);
+setTimeout(() => {
+  if (!state.wishlist || state.wishlist.length === 0) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const needsCheck = state.wishlist.some(
+    (w) => !w.last_checked_at || nowSec - w.last_checked_at > 10800
+  );
+  if (needsCheck) runCheckWishlistPrices(true);
+}, 4500);

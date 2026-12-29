@@ -31,6 +31,32 @@ export const api = {
   openStoreOffer: (launcherUri, webUrl, preferLauncher = true) =>
     getInvoke()("open_store_offer", { launcherUri, webUrl, preferLauncher }),
 
+  getFreeGames: () => getInvoke()("get_free_games"),
+
+  addWishlistItem: (input) => getInvoke()("add_wishlist_item", { input }),
+
+  updateWishlistTarget: (id, targetPriceCents) =>
+    getInvoke()("update_wishlist_target", { id, targetPriceCents }),
+
+  removeWishlistItem: (id) => getInvoke()("remove_wishlist_item", { id }),
+
+  checkWishlistPrices: () => getInvoke()("check_wishlist_prices"),
+
+  setGamePlaytime: (gameId, totalSeconds) =>
+    getInvoke()("set_game_playtime", { gameId, totalSeconds }),
+
+  setGameSaveConfig: (gameId, saveDir, autoBackup) =>
+    getInvoke()("set_game_save_config", { gameId, saveDir, autoBackup }),
+
+  backupGameSaves: (gameId) => getInvoke()("backup_game_saves", { gameId }),
+
+  listGameSaveBackups: (gameId) => getInvoke()("list_game_save_backups", { gameId }),
+
+  restoreGameSaveBackup: (gameId, filename) =>
+    getInvoke()("restore_game_save_backup", { gameId, filename }),
+
+  uninstallGame: (gameId) => getInvoke()("uninstall_game", { gameId }),
+
   toggleFavorite: (gameId) => getInvoke()("toggle_favorite", { gameId }),
 
   toggleHidden: (gameId) => getInvoke()("toggle_hidden", { gameId }),
@@ -106,6 +132,14 @@ export const api = {
     const listen = window.__TAURI__?.event?.listen;
     if (!listen) return Promise.resolve(() => {});
     return listen("playtime-changed", (event) => {
+      if (event?.payload) handler(event.payload);
+    });
+  },
+
+  onSavesBackedUp(handler) {
+    const listen = window.__TAURI__?.event?.listen;
+    if (!listen) return Promise.resolve(() => {});
+    return listen("saves-backed-up", (event) => {
       if (event?.payload) handler(event.payload);
     });
   },

@@ -93,6 +93,9 @@ pub struct Game {
     pub session_started_at: Option<u64>,
     pub store_url: Option<String>,
     pub notes: Option<String>,
+    pub save_dir: Option<String>,
+    pub auto_backup_saves: bool,
+    pub last_save_backup_at: Option<u64>,
 }
 
 impl Game {
@@ -136,6 +139,9 @@ impl Game {
             session_started_at: None,
             store_url: None,
             notes: None,
+            save_dir: None,
+            auto_backup_saves: true,
+            last_save_backup_at: None,
         }
     }
 }
@@ -203,6 +209,12 @@ pub struct GameUserMeta {
     pub status: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    pub save_dir: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_backup_saves: bool,
+    pub last_save_backup_at: Option<u64>,
+    #[serde(default)]
+    pub manual_playtime_override: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +271,70 @@ pub struct StoreSearchResponse {
     pub stores_found: Vec<String>,
     pub stores_checked: Vec<String>,
     pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FreebieOffer {
+    pub store_id: String,
+    pub store_name: String,
+    pub title: String,
+    pub status: String, // "active" | "upcoming"
+    pub date_label: String,
+    pub image_url: Option<String>,
+    pub web_url: String,
+    pub launcher_uri: Option<String>,
+    pub launcher_installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishlistItem {
+    pub id: String,
+    pub title: String,
+    pub query: String,
+    pub image_url: Option<String>,
+    pub target_price_cents: Option<u64>,
+    pub added_at: u64,
+    pub last_checked_at: Option<u64>,
+    pub best_price_cents: Option<u64>,
+    pub best_original_cents: Option<u64>,
+    #[serde(default)]
+    pub best_discount_percent: u8,
+    pub best_store_id: Option<String>,
+    pub best_store_name: Option<String>,
+    pub best_web_url: Option<String>,
+    pub best_launcher_uri: Option<String>,
+    #[serde(default)]
+    pub best_launcher_installed: bool,
+    pub best_sale_end_label: Option<String>,
+    #[serde(default)]
+    pub alert_triggered: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishlistInput {
+    pub title: String,
+    pub query: Option<String>,
+    pub image_url: Option<String>,
+    pub target_price_cents: Option<u64>,
+    pub best_price_cents: Option<u64>,
+    pub best_original_cents: Option<u64>,
+    #[serde(default)]
+    pub best_discount_percent: u8,
+    pub best_store_id: Option<String>,
+    pub best_store_name: Option<String>,
+    pub best_web_url: Option<String>,
+    pub best_launcher_uri: Option<String>,
+    #[serde(default)]
+    pub best_launcher_installed: bool,
+    pub best_sale_end_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveBackupRecord {
+    pub filename: String,
+    pub created_at: u64,
+    pub size_bytes: u64,
+    pub file_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -395,6 +471,8 @@ pub struct PersistedData {
     pub portable_folders: Vec<String>,
     #[serde(default)]
     pub play_sessions: Vec<PlaySessionRecord>,
+    #[serde(default)]
+    pub wishlist: Vec<WishlistItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -407,5 +485,6 @@ pub struct LibrarySnapshot {
     pub covers_dir: String,
     pub collections: Vec<String>,
     pub portable_folders: Vec<String>,
+    pub wishlist: Vec<WishlistItem>,
     pub storage_info: StorageLocationInfo,
 }
