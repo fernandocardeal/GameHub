@@ -701,8 +701,8 @@ fn parse_ubisoft_html(html: &str) -> Vec<StoreOffer> {
             title,
             edition: Some(
                 edition
-                    .map(|e| format!("PC · {}", e))
-                    .unwrap_or_else(|| "PC · Ubisoft Connect".to_string()),
+                    .map(|e| format!("PC - {}", e))
+                    .unwrap_or_else(|| "PC - Ubisoft Connect".to_string()),
             ),
             currency: "BRL".to_string(),
             original_price_cents: original_cents,

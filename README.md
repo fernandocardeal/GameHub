@@ -18,6 +18,7 @@ Launcher unificado de jogos para Windows desenvolvido em **Rust + Tauri v2** (se
 - **Bandeja do Sistema (Tray) com Acesso Rápido:** clique direito no ícone da bandeja para abrir os **5 jogos mais recentes** ou parar um jogo rodando sem precisar abrir a janela principal; instância única estilo Discord e inicialização com o Windows (`--minimized` opcional).
 - **Backup em 1 clique (.zip) & Sincronização OneDrive:** detecta automaticamente o **OneDrive** do usuário (`OneDrive\GameHubData`) — mantendo fallback automático em `%APPDATA%\GameHub` caso não exista — além de exportar/importar todo o estado + capas em um único `.zip`.
 - **Editor universal e Gestor de Capas Online:** personalize nome, executável/argumentos, notas e baixe capas da Steam, GOG, Xbox Store e Multi-Store.
+- **Visual refinado e 7 temas (incluindo Retrô 16-Bit):** destaque *Continuar Jogando* no topo da biblioteca, cartões focados nas capas sem poluição visual ou emojis misturados, Grade responsiva (`Auto`, `4`, `5`, `6` colunas), Lista e 7 temas artesanais (`Graphite`, `Retrô 16-Bit`, `Nordic Slate`, `Tactical Green`, `Crimson Ash`, `Midnight Cyan` e `Studio Light`).
 - **Auto-Updater com Changelog (GitHub Releases):** verifica novas versões ao abrir, exibe as novidades formatadas da Release e instala a atualização mantendo todos os dados intactos.
 
 ## Instalação (Windows 10/11 64-bit)

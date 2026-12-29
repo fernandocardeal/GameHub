@@ -99,7 +99,7 @@ const el = {
   emptyDesc: document.getElementById("empty-desc"),
   currentViewTitle: document.getElementById("current-view-title"),
   currentViewMeta: document.getElementById("current-view-meta"),
-  scanPill: document.getElementById("scan-pill"),
+  spotlightBanner: document.getElementById("spotlight-banner"),
   gamepadPill: document.getElementById("gamepad-pill"),
   searchInput: document.getElementById("search-input"),
   searchClear: document.getElementById("search-clear"),
@@ -309,7 +309,10 @@ function buildThemePicker() {
     btn.dataset.themeId = theme.id;
     btn.innerHTML = `
       <span class="theme-swatch" style="background: ${theme.swatch}"></span>
-      <span>${theme.name}</span>
+      <span class="theme-option-meta">
+        <span>${escapeHtml(theme.name)}</span>
+        <span class="theme-option-tag">${escapeHtml(theme.tag || "")}</span>
+      </span>
     `;
     btn.addEventListener("click", () => {
       applyTheme(theme.id, true);
@@ -323,7 +326,7 @@ function populateStoreSelector() {
   el.formStore.innerHTML = "";
   const extOpt = document.createElement("option");
   extOpt.value = "external";
-  extOpt.textContent = "🏴‍☠️ Externo (Bandeira Pirata)";
+  extOpt.textContent = "Externo (Pirata)";
   el.formStore.appendChild(extOpt);
 
   const majorGroup = document.createElement("optgroup");
@@ -503,7 +506,7 @@ function showToast(message, isError = false) {
 }
 
 function formatBytes(bytes) {
-  if (!bytes || bytes <= 0) return "—";
+  if (!bytes || bytes <= 0) return "-";
   const tb = bytes / (1024 * 1024 * 1024 * 1024);
   if (tb >= 1) return `${tb.toFixed(2)} TB`;
   const gb = bytes / (1024 * 1024 * 1024);
@@ -550,8 +553,8 @@ function updateLiveSessionTimers() {
   el.activeSessionPill.dataset.gameId = primary.id;
   el.activeSessionPill.innerHTML =
     running.length === 1
-      ? `<span class="running-dot" style="background: var(--success)"></span><span>Jogando ${escapeHtml(primary.title)} · ${primaryElapsed}</span>`
-      : `<span class="running-dot" style="background: var(--success)"></span><span>${running.length} jogos em execução · ${primaryElapsed}</span>`;
+      ? `<span class="running-dot" style="background: var(--success)"></span><span>Jogando ${escapeHtml(primary.title)} (${primaryElapsed})</span>`
+      : `<span class="running-dot" style="background: var(--success)"></span><span>${running.length} jogos em execução (${primaryElapsed})</span>`;
 
   for (const game of running) {
     const label = formatSessionElapsed(game.session_started_at);
@@ -578,14 +581,14 @@ function playtimeSourceLabel(src) {
 }
 
 function describeLaunchMethod(launch) {
-  if (!launch) return "—";
+  if (!launch) return "-";
   if (launch.kind === "uri") return launch.uri;
   if (launch.kind === "xbox_app") return `Xbox App (${launch.aumid})`;
   if (launch.kind === "executable") {
     const args = launch.args && launch.args.length ? ` ${launch.args.join(" ")}` : "";
     return `${launch.path}${args}`;
   }
-  return "—";
+  return "-";
 }
 
 function applySnapshot(snapshot, triggerBackgroundSizing = true) {
@@ -677,7 +680,6 @@ function updateCounts() {
   const recents = visible.filter((g) => g.last_played).length;
 
   el.totalCountLabel.textContent = `${visible.length} ${visible.length === 1 ? "jogo instalado" : "jogos instalados"}`;
-  el.scanPill.textContent = `Rust Scanner · ${state.scanDurationMs}ms · ${state.launchers.length} lojas`;
 
   setCount("count-all", visible.length);
   setCount("count-favorites", favs);
@@ -768,6 +770,98 @@ function currentFilterHeading() {
   return STATIC_FILTER_TITLES[state.filter] || storeLabel(state.filter) || "Biblioteca";
 }
 
+function renderSpotlightBanner() {
+  if (state.filter !== "all" || state.search.trim().length > 0) {
+    el.spotlightBanner.classList.add("hidden");
+    return;
+  }
+
+  const visible = state.games.filter((g) => !g.is_hidden);
+  if (visible.length === 0) {
+    el.spotlightBanner.classList.add("hidden");
+    return;
+  }
+
+  // Pick currently running game -> else most recently played -> else most played overall
+  const running = visible.find((g) => g.is_running);
+  const recent = [...visible]
+    .filter((g) => g.last_played)
+    .sort((a, b) => (b.last_played || 0) - (a.last_played || 0))[0];
+  const mostPlayed = [...visible]
+    .filter((g) => g.playtime_seconds > 0)
+    .sort((a, b) => (b.playtime_seconds || 0) - (a.playtime_seconds || 0))[0];
+
+  const featured = running || recent || mostPlayed;
+  if (!featured) {
+    el.spotlightBanner.classList.add("hidden");
+    return;
+  }
+
+  const kicker = featured.is_running
+    ? "Em Execução Agora"
+    : recent && featured.id === recent.id
+    ? "Continuar Jogando"
+    : "Mais Jogado da Biblioteca";
+  const color = storeColor(featured.store);
+  const icon = storeIcon(featured.store);
+  const label = storeLabel(featured.store);
+  const ptText = formatPlaytime(featured.playtime_seconds, "Novo na biblioteca");
+  const sizeText = formatBytes(featured.size_bytes);
+
+  el.spotlightBanner.innerHTML = `
+    <div class="spotlight-backdrop" id="spotlight-bg"></div>
+    <div class="spotlight-scrim"></div>
+    <div class="spotlight-left">
+      <div class="spotlight-cover" id="spotlight-cover-slot" style="color: ${color}">${icon}</div>
+      <div class="spotlight-copy">
+        <div class="spotlight-kicker">${escapeHtml(kicker)}</div>
+        <div class="spotlight-title">${escapeHtml(featured.title)}</div>
+        <div class="spotlight-meta">
+          <span class="spotlight-store-inline" style="color: ${color}">${icon}<span style="color: var(--text-primary)">${escapeHtml(label)}</span></span>
+          <span class="spotlight-sep">|</span>
+          <span>${escapeHtml(ptText)}</span>
+          ${sizeText !== "-" ? `<span class="spotlight-sep">|</span><span>${escapeHtml(sizeText)}</span>` : ""}
+        </div>
+      </div>
+    </div>
+    <div class="spotlight-actions">
+      <button type="button" class="btn-primary${featured.is_running ? " is-stop" : ""}" id="btn-spotlight-play">
+        ${featured.is_running ? UI_ICONS.stop : UI_ICONS.play}
+        <span>${featured.is_running ? "Parar" : "Jogar Agora"}</span>
+      </button>
+      <button type="button" class="btn-secondary" id="btn-spotlight-details">Detalhes</button>
+    </div>
+  `;
+
+  el.spotlightBanner.classList.remove("hidden");
+
+  const artPath = featured.has_custom_cover
+    ? featured.cover_path
+    : featured.hero_path || featured.cover_path;
+  if (artPath) {
+    api.loadCoverImage(artPath).then((uri) => {
+      if (!uri) return;
+      const bg = el.spotlightBanner.querySelector("#spotlight-bg");
+      if (bg) bg.style.backgroundImage = `url("${uri}")`;
+    });
+  }
+  if (featured.cover_path) {
+    api.loadCoverImage(featured.cover_path).then((uri) => {
+      if (!uri) return;
+      const slot = el.spotlightBanner.querySelector("#spotlight-cover-slot");
+      if (slot) slot.innerHTML = `<img src="${uri}" alt="${escapeHtml(featured.title)}" />`;
+    });
+  }
+
+  el.spotlightBanner.querySelector("#btn-spotlight-play").addEventListener("click", () => {
+    if (featured.is_running) handleStopGame(featured);
+    else handleLaunchGame(featured);
+  });
+  el.spotlightBanner.querySelector("#btn-spotlight-details").addEventListener("click", () => {
+    openDrawer(featured);
+  });
+}
+
 function renderLibrary() {
   if (state.filter === "stats" || state.filter === "deals") return;
 
@@ -776,9 +870,13 @@ function renderLibrary() {
   el.gamesContainer.classList.remove("hidden");
 
   const filtered = getFilteredGames();
+  const totalBytes = filtered.reduce((acc, g) => acc + (g.size_bytes || 0), 0);
+  const sizePart = totalBytes > 0 ? ` | ${formatBytes(totalBytes)} em disco` : "";
   el.currentViewTitle.textContent = currentFilterHeading();
   el.currentViewMeta.textContent =
-    filtered.length === 1 ? "1 jogo exibido" : `${filtered.length} jogos exibidos`;
+    (filtered.length === 1 ? "1 jogo" : `${filtered.length} jogos`) + sizePart;
+
+  renderSpotlightBanner();
 
   el.gamesContainer.innerHTML = "";
 
@@ -902,7 +1000,7 @@ function createListRow(game) {
   const color = storeColor(game.store);
   const ptCell = game.is_running
     ? `<span class="row-running-tag"><span class="running-dot" style="background: var(--success)"></span><span data-session-timer>${formatSessionElapsed(game.session_started_at)}</span></span>`
-    : escapeHtml(formatPlaytime(game.playtime_seconds, "—"));
+    : escapeHtml(formatPlaytime(game.playtime_seconds, "-"));
   const statusPill = createStatusBadgeHtml(game.status);
 
   row.innerHTML = `
@@ -968,6 +1066,7 @@ function createListRow(game) {
 // ============================================================
 
 async function renderStatsView() {
+  el.spotlightBanner.classList.add("hidden");
   el.gamesContainer.classList.add("hidden");
   el.emptyState.classList.add("hidden");
   el.statsDashboard.classList.remove("hidden");
@@ -1006,7 +1105,7 @@ async function renderStatsView() {
     const weeklyHtml = (stats.weekly_days || [])
       .map((d) => {
         const pct = d.duration_seconds > 0 ? Math.max(6, Math.round((d.duration_seconds / maxWeek) * 100)) : 0;
-        const valText = d.duration_seconds > 0 ? formatPlaytime(d.duration_seconds, "") : "—";
+        const valText = d.duration_seconds > 0 ? formatPlaytime(d.duration_seconds, "") : "-";
         return `
           <div class="week-col" title="${escapeHtml(d.date_label)}: ${escapeHtml(valText)} (${d.session_count} sessões)">
             <span class="week-bar-val">${escapeHtml(valText)}</span>
@@ -1058,7 +1157,7 @@ async function renderStatsView() {
                 ${storeIcon(s.store)}
                 <span style="color: var(--text-primary)">${escapeHtml(storeLabel(s.store))}</span>
               </span>
-              <span>${s.game_count} ${s.game_count === 1 ? "jogo" : "jogos"} · ${escapeHtml(formatBytes(s.total_bytes))}</span>
+              <span>${s.game_count} ${s.game_count === 1 ? "jogo" : "jogos"} | ${escapeHtml(formatBytes(s.total_bytes))}</span>
             </div>
             <div class="bar-track"><div class="bar-fill" style="width: ${pct}%; background: ${storeColor(s.store)}"></div></div>
           </div>
@@ -1139,6 +1238,7 @@ async function renderStatsView() {
 }
 
 function openDealsView(autoFocus = true) {
+  el.spotlightBanner.classList.add("hidden");
   el.gamesContainer.classList.add("hidden");
   el.emptyState.classList.add("hidden");
   el.statsDashboard.classList.add("hidden");
@@ -1295,12 +1395,12 @@ function renderDealsResults() {
     const priceLabel = bestOffer.is_free ? "Gratuito" : formatBrlCents(bestOffer.final_price_cents);
     const promoPart =
       bestOffer.discount_percent > 0 ? ` (-${bestOffer.discount_percent}%)` : "";
-    const endPart = bestOffer.sale_end_label ? ` · ${bestOffer.sale_end_label}` : "";
+    const endPart = bestOffer.sale_end_label ? ` | ${bestOffer.sale_end_label}` : "";
     el.dealsBestBanner.innerHTML = `
       <div class="deals-best-left">
         <span class="deals-best-tag">Menor Preço</span>
         <div class="deals-best-info">
-          <strong>${escapeHtml(bestOffer.title)} — ${escapeHtml(priceLabel)}${escapeHtml(promoPart)}</strong>
+          <strong>${escapeHtml(bestOffer.title)} - ${escapeHtml(priceLabel)}${escapeHtml(promoPart)}</strong>
           <span>Disponível em ${escapeHtml(bestOffer.store_name)}${escapeHtml(endPart)}</span>
         </div>
       </div>
@@ -1661,7 +1761,7 @@ function showRouletteCandidate(game) {
   el.rouletteStoreBadge.innerHTML = `<span style="color: ${color}; display:inline-flex">${icon}</span><span>${escapeHtml(label)}</span>`;
   el.rouletteGameName.textContent = game.title;
   const pt = formatPlaytime(game.playtime_seconds, "Ainda não jogado");
-  el.rouletteGameMeta.textContent = `${pt} · ${formatBytes(game.size_bytes)}`;
+  el.rouletteGameMeta.textContent = `${pt} | ${formatBytes(game.size_bytes)}`;
   el.rouletteCoverFallback.innerHTML = `<span style="color:${color}; width:38px; height:38px; display:flex">${icon}</span>`;
 
   if (game.cover_path) {
@@ -1787,7 +1887,7 @@ function renderPortableCandidates() {
 
   el.portableSelectAll.checked = true;
   const storeOptionsHtml = [
-    `<option value="external">🏴‍☠️ Externo (Pirata)</option>`,
+    `<option value="external">Externo (Pirata)</option>`,
     ...state.launchers.map((l) => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.name)}</option>`),
   ].join("");
 
@@ -1897,10 +1997,10 @@ function openChangelogModal() {
   if (info.published_at) {
     const dt = new Date(info.published_at);
     if (!Number.isNaN(dt.getTime())) {
-      datePart = ` · Publicado em ${dt.toLocaleDateString("pt-BR")}`;
+      datePart = ` | Publicado em ${dt.toLocaleDateString("pt-BR")}`;
     }
   }
-  el.changelogSubtitle.textContent = `Versão instalada: v${info.current_version} → Nova versão: v${info.latest_version}${datePart}`;
+  el.changelogSubtitle.textContent = `Instalada: v${info.current_version} | Nova: v${info.latest_version}${datePart}`;
   el.changelogBody.innerHTML = renderReleaseMarkdown(info.release_notes);
   el.btnChangelogInstall.disabled = !info.installer_url;
   el.changelogBackdrop.classList.remove("hidden");
@@ -1968,7 +2068,7 @@ function openEditorModal(existingGame = null, defaultStoreId = "external") {
     el.modalSubtitle.textContent = "Troque a capa (online/local), personalize o nome ou substitua o executável";
     el.formTitle.value = existingGame.title;
     el.formDefaultLauncherBox.classList.remove("hidden");
-    el.formDefaultLauncherText.textContent = existingGame.default_launch_label || "—";
+    el.formDefaultLauncherText.textContent = existingGame.default_launch_label || "-";
     el.formExeLabel.textContent = "Substituir por Executável Customizado (opcional)";
     el.formExe.required = false;
     el.formExeHint.classList.remove("hidden");
@@ -2283,18 +2383,18 @@ function handleContextMenu(e) {
           action: () => handleToggleFavorite(game),
         },
         {
-          label: game.status === "playing" ? "✓ Jogando (desmarcar)" : "Marcar como Jogando",
-          icon: UI_ICONS.tag,
+          label: game.status === "playing" ? "Desmarcar: Jogando" : "Marcar como Jogando",
+          icon: game.status === "playing" ? UI_ICONS.check : UI_ICONS.tag,
           action: () => handleSetStatus(game, "playing"),
         },
         {
-          label: game.status === "completed" ? "✓ Zerado (desmarcar)" : "Marcar como Zerado",
-          icon: UI_ICONS.tag,
+          label: game.status === "completed" ? "Desmarcar: Zerado" : "Marcar como Zerado",
+          icon: game.status === "completed" ? UI_ICONS.check : UI_ICONS.tag,
           action: () => handleSetStatus(game, "completed"),
         },
         {
-          label: game.status === "coop" ? "✓ Co-op (desmarcar)" : "Marcar como Co-op",
-          icon: UI_ICONS.tag,
+          label: game.status === "coop" ? "Desmarcar: Co-op" : "Marcar como Co-op",
+          icon: game.status === "coop" ? UI_ICONS.check : UI_ICONS.tag,
           action: () => handleSetStatus(game, "coop"),
         },
         { label: "Ver Detalhes & Coleções", icon: UI_ICONS.info, action: () => openDrawer(game) },
@@ -2437,14 +2537,14 @@ async function refreshStorageInfoUI() {
   try {
     const info = await api.getStorageInfo();
     state.storageInfo = info;
-    el.storageActiveBadge.textContent = info.using_onedrive
-      ? "☁️ OneDrive Ativo (Sincronização na Nuvem)"
-      : "💾 Local (AppData\\Roaming)";
+    el.storageActiveBadge.innerHTML = info.using_onedrive
+      ? `${UI_ICONS.cloud}<span>OneDrive Ativo (Nuvem)</span>`
+      : `${UI_ICONS.hardDrive}<span>Armazenamento Local (Roaming)</span>`;
     el.storageActiveBadge.classList.toggle("onedrive", Boolean(info.using_onedrive));
     el.storageActivePath.textContent = info.active_dir;
     el.storageOnedriveHint.textContent = info.onedrive_available
       ? `OneDrive detectado em: ${info.onedrive_dir}`
-      : "OneDrive não detectado neste PC — usando AppData\\Roaming\\GameHub automaticamente.";
+      : "OneDrive não detectado neste PC. Usando AppData\\Roaming\\GameHub automaticamente.";
 
     const selectedMode = info.storage_mode === "roaming" ? "roaming" : "auto";
     el.settingsBackdrop.querySelectorAll('input[name="storage_mode"]').forEach((r) => {
@@ -3259,7 +3359,7 @@ api.onPlaytimeChanged((payload) => {
   updateLiveSessionTimers();
   if (state.selectedGameId === game.id) renderDrawer(game);
   if (wasRunning && !game.is_running) {
-    showToast(`Sessão de ${game.title} finalizada — tempo salvo!`);
+    showToast(`Sessão de ${game.title} finalizada. Tempo salvo!`);
   }
 });
 

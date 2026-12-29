@@ -77,8 +77,8 @@ fn truncate_menu_label(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         s.to_string()
     } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
+        let mut out: String = s.chars().take(max_chars.saturating_sub(3)).collect();
+        out.push_str("...");
         out
     }
 }
@@ -95,7 +95,7 @@ fn build_tray_menu(app: &AppHandle, games: &[Game]) -> tauri::Result<Menu<tauri:
         let sep = PredefinedMenuItem::separator(app)?;
         menu.append(&sep)?;
         for g in running.iter().take(2) {
-            let label = format!("● Jogando: {}", truncate_menu_label(&g.title, 30));
+            let label = format!("Em execucao: {}", truncate_menu_label(&g.title, 30));
             let info_item = MenuItem::with_id(
                 app,
                 format!("tray_info:{}", g.id),
@@ -107,7 +107,7 @@ fn build_tray_menu(app: &AppHandle, games: &[Game]) -> tauri::Result<Menu<tauri:
             let stop_item = MenuItem::with_id(
                 app,
                 format!("tray_stop:{}", g.id),
-                format!("■ Parar {}", truncate_menu_label(&g.title, 28)),
+                format!("Parar {}", truncate_menu_label(&g.title, 28)),
                 true,
                 None::<&str>,
             )?;
@@ -132,7 +132,7 @@ fn build_tray_menu(app: &AppHandle, games: &[Game]) -> tauri::Result<Menu<tauri:
             let item = MenuItem::with_id(
                 app,
                 format!("tray_launch:{}", g.id),
-                format!("▶  {}", truncate_menu_label(&g.title, 32)),
+                format!("Jogar: {}", truncate_menu_label(&g.title, 30)),
                 true,
                 None::<&str>,
             )?;
@@ -1397,7 +1397,7 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&menu)
-                .tooltip("GameHub — Launcher Unificado")
+                .tooltip("GameHub - Launcher Unificado")
                 .on_menu_event(|app, event| {
                     let id = event.id.as_ref();
                     if id == "show" {

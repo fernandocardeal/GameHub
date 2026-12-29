@@ -1,143 +1,293 @@
 /* ============================================================
-   GameHub Themes — Switchable via [data-theme="..."] on <html>
+   GameHub Themes — Handcrafted Desktop Palettes + Retrô 16-Bit
+   Switchable via [data-theme="..."] on <html>
    ============================================================ */
 
 :root,
 [data-theme="obsidian"] {
-  --bg-app: #0b0e14;
-  --bg-sidebar: #0f131c;
-  --bg-surface: #151b27;
-  --bg-surface-hover: #1c2434;
-  --bg-elevated: #1e2638;
-  --bg-input: #111621;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI", sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", monospace;
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --border-width: 1px;
+
+  --bg-app: #0d0f13;
+  --bg-sidebar: #11141a;
+  --bg-surface: #161a22;
+  --bg-surface-hover: #1d222d;
+  --bg-elevated: #1f2530;
+  --bg-input: #0f1218;
   --border-subtle: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.14);
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --accent: #7c6cff;
-  --accent-hover: #9082ff;
-  --accent-soft: rgba(124, 108, 255, 0.16);
-  --accent-glow: rgba(124, 108, 255, 0.35);
+  --text-primary: #eef2f6;
+  --text-secondary: #98a2b3;
+  --text-muted: #667085;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-glow: rgba(59, 130, 246, 0.24);
   --danger: #ef4444;
   --success: #22c55e;
-  --star-active: #fbbf24;
-  --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.42);
-  --gradient-bg: radial-gradient(circle at 80% 0%, rgba(124, 108, 255, 0.12), transparent 45%);
+  --star-active: #eab308;
+  --shadow-card: 0 10px 24px rgba(0, 0, 0, 0.42);
+  --shadow-modal: 0 24px 56px rgba(0, 0, 0, 0.62);
+  --gradient-bg: none;
 }
 
-[data-theme="cyber-neon"] {
-  --bg-app: #070712;
-  --bg-sidebar: #0b0a1b;
-  --bg-surface: #121029;
-  --bg-surface-hover: #1b173d;
-  --bg-elevated: #1e1945;
-  --bg-input: #0d0c21;
-  --border-subtle: rgba(0, 229, 255, 0.14);
-  --border-strong: rgba(255, 42, 133, 0.36);
-  --text-primary: #f8fafc;
-  --text-secondary: #a5b4fc;
-  --text-muted: #6d74a8;
-  --accent: #00e5ff;
-  --accent-hover: #38efff;
-  --accent-soft: rgba(0, 229, 255, 0.14);
-  --accent-glow: rgba(0, 229, 255, 0.4);
-  --danger: #ff2a85;
-  --success: #00f5a0;
-  --star-active: #ffe600;
-  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.65);
-  --gradient-bg: radial-gradient(circle at 85% 5%, rgba(255, 42, 133, 0.16), transparent 42%),
-                 radial-gradient(circle at 15% 90%, rgba(0, 229, 255, 0.12), transparent 40%);
-}
+/* Authentic 90s Console / Arcade CRT Hardware Theme */
+[data-theme="retro-crt"] {
+  --font-ui: "Segoe UI", system-ui, sans-serif;
+  --font-display: "Cascadia Mono", "Consolas", "Courier New", monospace;
+  --font-mono: "Cascadia Mono", "Consolas", "Courier New", monospace;
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --border-width: 2px;
 
-[data-theme="emerald-deck"] {
-  --bg-app: #08110e;
-  --bg-sidebar: #0b1713;
-  --bg-surface: #10211b;
-  --bg-surface-hover: #162d25;
-  --bg-elevated: #18342a;
-  --bg-input: #0c1914;
-  --border-subtle: rgba(52, 211, 153, 0.12);
-  --border-strong: rgba(52, 211, 153, 0.28);
-  --text-primary: #ecfdf5;
-  --text-secondary: #94b8a9;
-  --text-muted: #5c7d70;
-  --accent: #10b981;
-  --accent-hover: #34d399;
-  --accent-soft: rgba(16, 185, 129, 0.16);
-  --accent-glow: rgba(16, 185, 129, 0.35);
-  --danger: #f87171;
-  --success: #4ade80;
-  --star-active: #fcd34d;
-  --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.48);
-  --gradient-bg: radial-gradient(circle at 75% 0%, rgba(16, 185, 129, 0.14), transparent 48%);
-}
-
-[data-theme="crimson-forge"] {
-  --bg-app: #11090b;
-  --bg-sidebar: #170c0f;
-  --bg-surface: #211216;
-  --bg-surface-hover: #2c181d;
-  --bg-elevated: #311b21;
-  --bg-input: #190d10;
-  --border-subtle: rgba(244, 63, 94, 0.14);
-  --border-strong: rgba(251, 146, 60, 0.32);
-  --text-primary: #fff1f2;
-  --text-secondary: #cca5ad;
-  --text-muted: #8a646c;
-  --accent: #f43f5e;
-  --accent-hover: #fb7185;
-  --accent-soft: rgba(244, 63, 94, 0.17);
-  --accent-glow: rgba(244, 63, 94, 0.38);
+  --bg-app: #10121c;
+  --bg-sidebar: #161926;
+  --bg-surface: #1c2032;
+  --bg-surface-hover: #252b42;
+  --bg-elevated: #23283d;
+  --bg-input: #0c0e17;
+  --border-subtle: #313854;
+  --border-strong: #525d85;
+  --text-primary: #f5eedc;
+  --text-secondary: #c2b9a3;
+  --text-muted: #848ca8;
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-contrast: #12100a;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --accent-glow: rgba(245, 158, 11, 0.25);
   --danger: #ef4444;
-  --success: #4ade80;
-  --star-active: #fb923c;
-  --shadow-card: 0 12px 30px rgba(0, 0, 0, 0.55);
-  --gradient-bg: radial-gradient(circle at 80% 0%, rgba(244, 63, 94, 0.16), transparent 45%);
+  --success: #34d399;
+  --star-active: #fde047;
+  --shadow-card: 4px 4px 0 #07080f;
+  --shadow-modal: 6px 6px 0 #06070c;
+  --gradient-bg: none;
 }
 
 [data-theme="nordic-slate"] {
-  --bg-app: #171c26;
-  --bg-sidebar: #1d2330;
-  --bg-surface: #242b3b;
-  --bg-surface-hover: #2d364a;
-  --bg-elevated: #323c52;
-  --bg-input: #1b212e;
-  --border-subtle: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(125, 211, 252, 0.3);
-  --text-primary: #eceff4;
-  --text-secondary: #a8b5c9;
-  --text-muted: #76849c;
+  --bg-app: #141922;
+  --bg-sidebar: #191f2b;
+  --bg-surface: #1f2634;
+  --bg-surface-hover: #283142;
+  --bg-elevated: #2a3345;
+  --bg-input: #12161f;
+  --border-subtle: rgba(148, 163, 184, 0.12);
+  --border-strong: rgba(148, 163, 184, 0.24);
+  --text-primary: #edf2f7;
+  --text-secondary: #9fb0c7;
+  --text-muted: #6c7d96;
   --accent: #38bdf8;
   --accent-hover: #7dd3fc;
-  --accent-soft: rgba(56, 189, 248, 0.16);
-  --accent-glow: rgba(56, 189, 248, 0.32);
+  --accent-contrast: #08121c;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --accent-glow: rgba(56, 189, 248, 0.22);
   --danger: #f87171;
   --success: #4ade80;
   --star-active: #facc15;
-  --shadow-card: 0 10px 26px rgba(10, 14, 22, 0.42);
-  --gradient-bg: radial-gradient(circle at 80% 0%, rgba(56, 189, 248, 0.12), transparent 50%);
+  --shadow-card: 0 10px 24px rgba(8, 12, 18, 0.42);
+  --shadow-modal: 0 24px 56px rgba(6, 9, 15, 0.6);
+  --gradient-bg: none;
+}
+
+[data-theme="emerald-deck"] {
+  --bg-app: #0a100e;
+  --bg-sidebar: #0e1613;
+  --bg-surface: #131e1a;
+  --bg-surface-hover: #1a2923;
+  --bg-elevated: #1c2d26;
+  --bg-input: #0b120f;
+  --border-subtle: rgba(167, 243, 208, 0.09);
+  --border-strong: rgba(52, 211, 153, 0.24);
+  --text-primary: #eef6f2;
+  --text-secondary: #92b0a2;
+  --text-muted: #5c786c;
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --accent-contrast: #041711;
+  --accent-soft: rgba(16, 185, 129, 0.15);
+  --accent-glow: rgba(16, 185, 129, 0.25);
+  --danger: #f87171;
+  --success: #4ade80;
+  --star-active: #fcd34d;
+  --shadow-card: 0 10px 24px rgba(0, 0, 0, 0.46);
+  --shadow-modal: 0 24px 56px rgba(0, 0, 0, 0.64);
+  --gradient-bg: none;
+}
+
+[data-theme="crimson-forge"] {
+  --bg-app: #110c0d;
+  --bg-sidebar: #161012;
+  --bg-surface: #1e1518;
+  --bg-surface-hover: #281c20;
+  --bg-elevated: #2c1f23;
+  --bg-input: #130d0f;
+  --border-subtle: rgba(255, 228, 230, 0.08);
+  --border-strong: rgba(244, 63, 94, 0.26);
+  --text-primary: #f9eff0;
+  --text-secondary: #ba9da3;
+  --text-muted: #7f6268;
+  --accent: #e11d48;
+  --accent-hover: #f43f5e;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(225, 29, 72, 0.16);
+  --accent-glow: rgba(225, 29, 72, 0.26);
+  --danger: #ef4444;
+  --success: #4ade80;
+  --star-active: #fb923c;
+  --shadow-card: 0 10px 26px rgba(0, 0, 0, 0.52);
+  --shadow-modal: 0 24px 56px rgba(0, 0, 0, 0.66);
+  --gradient-bg: none;
+}
+
+[data-theme="cyber-neon"] {
+  --bg-app: #090b14;
+  --bg-sidebar: #0d101d;
+  --bg-surface: #131729;
+  --bg-surface-hover: #1b2139;
+  --bg-elevated: #1e2440;
+  --bg-input: #0b0e19;
+  --border-subtle: rgba(6, 182, 212, 0.15);
+  --border-strong: rgba(244, 63, 94, 0.32);
+  --text-primary: #f1f5f9;
+  --text-secondary: #9ea9cc;
+  --text-muted: #647099;
+  --accent: #06b6d4;
+  --accent-hover: #22d3ee;
+  --accent-contrast: #06131a;
+  --accent-soft: rgba(6, 182, 212, 0.15);
+  --accent-glow: rgba(6, 182, 212, 0.28);
+  --danger: #f43f5e;
+  --success: #10b981;
+  --star-active: #fde047;
+  --shadow-card: 0 10px 26px rgba(0, 0, 0, 0.58);
+  --shadow-modal: 0 24px 56px rgba(0, 0, 0, 0.72);
+  --gradient-bg: none;
 }
 
 [data-theme="arctic-light"] {
-  --bg-app: #f1f5f9;
+  --bg-app: #f3f4f6;
   --bg-sidebar: #ffffff;
   --bg-surface: #ffffff;
   --bg-surface-hover: #f8fafc;
   --bg-elevated: #ffffff;
-  --bg-input: #f1f5f9;
-  --border-subtle: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.16);
+  --bg-input: #f1f3f5;
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.18);
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #94a3b8;
-  --accent: #4f46e5;
-  --accent-hover: #6366f1;
-  --accent-soft: rgba(79, 70, 229, 0.1);
-  --accent-glow: rgba(79, 70, 229, 0.25);
+  --text-muted: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #3b82f6;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-glow: rgba(37, 99, 235, 0.18);
   --danger: #dc2626;
   --success: #16a34a;
-  --star-active: #f59e0b;
-  --shadow-card: 0 6px 20px rgba(15, 23, 42, 0.08);
-  --gradient-bg: radial-gradient(circle at 85% 0%, rgba(79, 70, 229, 0.08), transparent 45%);
+  --star-active: #d97706;
+  --shadow-card: 0 6px 16px rgba(15, 23, 42, 0.08);
+  --shadow-modal: 0 20px 44px rgba(15, 23, 42, 0.16);
+  --gradient-bg: none;
+}
+
+/* ============================================================
+   RETRÔ 16-BIT SPECIAL HARDWARE TREATMENT (CRT + Pixel Bevels)
+   ============================================================ */
+
+[data-theme="retro-crt"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.13) 3px,
+    rgba(0, 0, 0, 0.13) 4px
+  );
+  opacity: 0.45;
+}
+
+[data-theme="retro-crt"] .brand-title,
+[data-theme="retro-crt"] .view-title,
+[data-theme="retro-crt"] .spotlight-title,
+[data-theme="retro-crt"] .kpi-value,
+[data-theme="retro-crt"] .modal-header h2,
+[data-theme="retro-crt"] .roulette-game-name,
+[data-theme="retro-crt"] .deal-price-final,
+[data-theme="retro-crt"] .nav-heading {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+[data-theme="retro-crt"] .brand-logo {
+  border: 2px solid #fde68a;
+  box-shadow: 3px 3px 0 #07080f;
+}
+
+[data-theme="retro-crt"] .game-card,
+[data-theme="retro-crt"] .game-row,
+[data-theme="retro-crt"] .deal-card,
+[data-theme="retro-crt"] .kpi-card,
+[data-theme="retro-crt"] .stats-panel,
+[data-theme="retro-crt"] .spotlight-card,
+[data-theme="retro-crt"] .modal-card,
+[data-theme="retro-crt"] .context-menu,
+[data-theme="retro-crt"] .theme-popover {
+  border-width: 2px;
+  box-shadow: 3px 3px 0 #07080f;
+}
+
+[data-theme="retro-crt"] .game-card:hover,
+[data-theme="retro-crt"] .deal-card:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 5px 5px 0 #07080f;
+}
+
+[data-theme="retro-crt"] .btn-primary,
+[data-theme="retro-crt"] .btn-secondary,
+[data-theme="retro-crt"] .btn-play-large,
+[data-theme="retro-crt"] .btn-add-external,
+[data-theme="retro-crt"] .btn-toolbar-action,
+[data-theme="retro-crt"] .btn-card-play,
+[data-theme="retro-crt"] .btn-row-play {
+  font-family: var(--font-display);
+  border-width: 2px;
+  box-shadow: 2px 2px 0 #07080f;
+}
+
+[data-theme="retro-crt"] .btn-primary:hover,
+[data-theme="retro-crt"] .btn-secondary:hover,
+[data-theme="retro-crt"] .btn-play-large:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 #07080f;
+}
+
+[data-theme="retro-crt"] .btn-primary:active,
+[data-theme="retro-crt"] .btn-secondary:active,
+[data-theme="retro-crt"] .btn-play-large:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 #07080f;
+}
+
+[data-theme="retro-crt"] .nav-item.active {
+  border-left: 3px solid var(--accent);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+[data-theme="retro-crt"] .nav-badge,
+[data-theme="retro-crt"] .status-badge-pill,
+[data-theme="retro-crt"] .deal-discount-badge,
+[data-theme="retro-crt"] .card-playtime-pill {
+  font-family: var(--font-mono);
 }

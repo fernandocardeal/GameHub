@@ -87,7 +87,7 @@
             placeholder="Buscar jogos por nome, loja ou tag... (Ctrl+K)"
             autocomplete="off"
           />
-          <button class="search-clear hidden" id="search-clear" title="Limpar busca">×</button>
+          <button class="search-clear hidden" id="search-clear" title="Limpar busca"><span data-ui-icon="close"></span></button>
         </div>
 
         <div class="toolbar-controls">
@@ -100,9 +100,9 @@
           <!-- Sort Select -->
           <div class="control-group">
             <select id="sort-select" class="select-control" title="Ordenar jogos">
-              <option value="title">A – Z</option>
-              <option value="playtime">Mais Jogados (Horas)</option>
-              <option value="last_played">Jogados Recentemente</option>
+              <option value="title">A - Z</option>
+              <option value="playtime">Mais Jogados</option>
+              <option value="last_played">Recentes</option>
               <option value="store">Por Loja</option>
               <option value="size">Tamanho em Disco</option>
             </select>
@@ -169,20 +169,22 @@
       <div class="library-header">
         <div>
           <h1 class="view-title" id="current-view-title">Todos os Jogos</h1>
-          <p class="view-meta" id="current-view-meta">Escaneando lojas instaladas...</p>
+          <p class="view-meta" id="current-view-meta">Carregando biblioteca...</p>
         </div>
         <div class="header-status-pills">
-          <div class="gamepad-pill hidden" id="gamepad-pill" title="D-Pad/Analógico: Navegar · A: Abrir · X: Jogar · Y: Favoritar · LB/RB: Filtros · Start: Roleta">
+          <div class="gamepad-pill hidden" id="gamepad-pill" title="D-Pad/Analógico: Navegar | A: Abrir | X: Jogar | Y: Favoritar | LB/RB: Filtros | Start: Roleta">
             <span data-ui-icon="gamepad"></span>
             <span>Controle Ativo</span>
           </div>
           <button class="active-session-pill hidden" id="active-session-pill" title="Ver jogo em execução"></button>
-          <div class="scan-pill" id="scan-pill">Rust Scanner</div>
         </div>
       </div>
 
       <!-- Library Content Container -->
       <section class="library-scroll" id="library-scroll">
+        <!-- Spotlight / Continue Playing Banner -->
+        <div class="spotlight-card hidden" id="spotlight-banner"></div>
+
         <div class="games-container view-grid" id="games-container"></div>
 
         <!-- Statistics Dashboard View -->
@@ -246,7 +248,7 @@
   <!-- Game Detail Drawer -->
   <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
   <aside class="detail-drawer hidden" id="detail-drawer">
-    <button class="drawer-close" id="btn-drawer-close" title="Fechar">×</button>
+    <button class="drawer-close" id="btn-drawer-close" title="Fechar"><span data-ui-icon="close"></span></button>
     <div class="drawer-hero" id="drawer-hero">
       <div class="drawer-hero-overlay"></div>
       <div class="drawer-store-pill" id="drawer-store-pill"></div>
@@ -259,7 +261,7 @@
 
       <div class="drawer-running-banner hidden" id="drawer-running-banner">
         <span class="running-dot"></span>
-        <span>Em execução · Sessão atual: <strong id="drawer-session-timer">00:00:00</strong></span>
+        <span>Em execução | Sessão atual: <strong id="drawer-session-timer">00:00:00</strong></span>
       </div>
 
       <div class="drawer-actions">
@@ -302,7 +304,7 @@
       <div class="drawer-stats">
         <div class="stat-box">
           <span class="stat-label">Origem</span>
-          <span class="stat-value" id="drawer-stat-store">—</span>
+          <span class="stat-value" id="drawer-stat-store">-</span>
         </div>
         <div class="stat-box">
           <span class="stat-label">Tempo Jogado</span>
@@ -314,18 +316,18 @@
         </div>
         <div class="stat-box">
           <span class="stat-label">Tamanho</span>
-          <span class="stat-value" id="drawer-stat-size">—</span>
+          <span class="stat-value" id="drawer-stat-size">-</span>
         </div>
       </div>
 
       <div class="drawer-info-block">
         <div class="info-label">Inicializador Ativo</div>
-        <div class="info-path" id="drawer-launch-info">—</div>
+        <div class="info-path" id="drawer-launch-info">-</div>
       </div>
 
       <div class="drawer-info-block">
         <div class="info-label">Caminho de Instalação</div>
-        <div class="info-path" id="drawer-path">—</div>
+        <div class="info-path" id="drawer-path">-</div>
       </div>
 
       <div class="drawer-info-block hidden" id="drawer-notes-block">
@@ -366,7 +368,7 @@
             <p class="modal-subtitle" id="modal-subtitle">Personalize nome, executável e capa do jogo</p>
           </div>
         </div>
-        <button class="modal-close" id="btn-modal-close">×</button>
+        <button class="modal-close" id="btn-modal-close"><span data-ui-icon="close"></span></button>
       </div>
 
       <form id="custom-game-form" class="modal-form">
@@ -420,7 +422,7 @@
                 <span class="banner-label">Inicializador Padrão da Loja</span>
                 <button type="button" class="btn-link hidden" id="btn-reset-launch">Usar padrão</button>
               </div>
-              <code id="form-default-launcher-text">—</code>
+              <code id="form-default-launcher-text">-</code>
             </div>
 
             <label class="field">
@@ -465,7 +467,7 @@
             <p class="modal-subtitle">Capas baixadas são salvas automaticamente na sua pasta de dados do GameHub</p>
           </div>
         </div>
-        <button class="modal-close" id="btn-cover-search-close">×</button>
+        <button class="modal-close" id="btn-cover-search-close"><span data-ui-icon="close"></span></button>
       </div>
 
       <div class="cover-search-toolbar">
@@ -515,7 +517,7 @@
             <p class="modal-subtitle">Escolha um filtro e deixe o GameHub sortear sua próxima jogatina</p>
           </div>
         </div>
-        <button class="modal-close" id="btn-roulette-close">×</button>
+        <button class="modal-close" id="btn-roulette-close"><span data-ui-icon="close"></span></button>
       </div>
 
       <div class="roulette-body">
@@ -567,7 +569,7 @@
             <p class="modal-subtitle">Cadastre pastas (ex.: D:\Jogos) para encontrar e importar jogos externos automaticamente</p>
           </div>
         </div>
-        <button class="modal-close" id="btn-portable-close">×</button>
+        <button class="modal-close" id="btn-portable-close"><span data-ui-icon="close"></span></button>
       </div>
 
       <div class="portable-body">
@@ -620,7 +622,7 @@
             <p class="modal-subtitle">Organize sua biblioteca do seu jeito</p>
           </div>
         </div>
-        <button class="modal-close" id="btn-collection-close">×</button>
+        <button class="modal-close" id="btn-collection-close"><span data-ui-icon="close"></span></button>
       </div>
       <form id="collection-form" class="modal-form">
         <label class="field">
@@ -646,7 +648,7 @@
             <p class="modal-subtitle" id="changelog-subtitle">Notas oficiais da Release no GitHub</p>
           </div>
         </div>
-        <button class="modal-close" id="btn-changelog-close">×</button>
+        <button class="modal-close" id="btn-changelog-close"><span data-ui-icon="close"></span></button>
       </div>
 
       <div class="changelog-body" id="changelog-body"></div>
@@ -678,7 +680,7 @@
             <p class="modal-subtitle">Inicialização, OneDrive, Backup, Discord Rich Presence e Atualizações</p>
           </div>
         </div>
-        <button class="modal-close" id="btn-settings-close">×</button>
+        <button class="modal-close" id="btn-settings-close"><span data-ui-icon="close"></span></button>
       </div>
 
       <div class="settings-tabs" id="settings-tabs">
@@ -756,7 +758,7 @@
               <span class="storage-badge" id="storage-active-badge">Detectando...</span>
               <button type="button" class="btn-link" id="btn-open-data-folder">Abrir Pasta</button>
             </div>
-            <code class="storage-path-code" id="storage-active-path">—</code>
+            <code class="storage-path-code" id="storage-active-path">-</code>
             <p class="radio-card-desc" id="storage-active-desc">
               Quando o OneDrive está presente no Windows, o GameHub sincroniza automaticamente gamehub_state.json e suas capas em OneDrive\GameHubData. Caso contrário, salva em AppData\Roaming\GameHub.
             </p>
@@ -804,7 +806,7 @@
           <label class="toggle-row" for="toggle-discord-rpc">
             <div class="toggle-row-text">
               <div class="radio-card-title">Exibir jogo em execução no perfil do Discord</div>
-              <div class="radio-card-desc">Mostra o título do jogo, loja e tempo da sessão — inclusive para jogos externos/piratas!</div>
+              <div class="radio-card-desc">Mostra o título do jogo, loja e tempo da sessão, inclusive para jogos externos.</div>
             </div>
             <input type="checkbox" class="toggle-switch" id="toggle-discord-rpc" />
           </label>

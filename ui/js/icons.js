@@ -243,13 +243,20 @@ export const UI_ICONS = {
     <line x1="3" y1="6" x2="21" y2="6"/>
     <path d="M16 10a4 4 0 0 1-8 0"/>
   </svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+  </svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="20 6 9 17 4 12"/>
+  </svg>`,
 };
 
 export const THEMES = [
-  { id: "obsidian", name: "Obsidian", swatch: "linear-gradient(135deg, #0b0e14, #7c6cff)" },
-  { id: "cyber-neon", name: "Cyber Neon", swatch: "linear-gradient(135deg, #ff2a85, #00e5ff)" },
-  { id: "emerald-deck", name: "Emerald Deck", swatch: "linear-gradient(135deg, #08110e, #10b981)" },
-  { id: "crimson-forge", name: "Crimson Forge", swatch: "linear-gradient(135deg, #1b0a0e, #f43f5e)" },
-  { id: "nordic-slate", name: "Nordic Slate", swatch: "linear-gradient(135deg, #1d2330, #38bdf8)" },
-  { id: "arctic-light", name: "Arctic Light", swatch: "linear-gradient(135deg, #f8fafc, #4f46e5)" },
+  { id: "obsidian", name: "Graphite", tag: "Padrão", swatch: "linear-gradient(135deg, #0d0f13 50%, #3b82f6 50%)" },
+  { id: "retro-crt", name: "Retrô 16-Bit", tag: "Arcade CRT", swatch: "linear-gradient(135deg, #161926 48%, #f59e0b 48%)" },
+  { id: "nordic-slate", name: "Nordic Slate", tag: "Frio", swatch: "linear-gradient(135deg, #191f2b 50%, #38bdf8 50%)" },
+  { id: "emerald-deck", name: "Tactical Green", tag: "Console", swatch: "linear-gradient(135deg, #0e1613 50%, #10b981 50%)" },
+  { id: "crimson-forge", name: "Crimson Ash", tag: "Escuro", swatch: "linear-gradient(135deg, #161012 50%, #e11d48 50%)" },
+  { id: "cyber-neon", name: "Midnight Cyan", tag: "Contraste", swatch: "linear-gradient(135deg, #0d101d 50%, #06b6d4 50%)" },
+  { id: "arctic-light", name: "Studio Light", tag: "Claro", swatch: "linear-gradient(135deg, #f3f4f6 50%, #2563eb 50%)" },
 ];

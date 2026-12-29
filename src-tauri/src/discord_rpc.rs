@@ -50,8 +50,8 @@ impl DiscordRpcClient {
 
         if self.pipe.is_some() {
             let msg = match &self.active_game_title {
-                Some(t) => format!("Conectado ao Discord · Exibindo \"{}\"", t),
-                None => "Conectado ao Discord · Aguardando você iniciar um jogo.".to_string(),
+                Some(t) => format!("Conectado ao Discord - Exibindo \"{}\"", t),
+                None => "Conectado ao Discord - Aguardando iniciar um jogo.".to_string(),
             };
             return DiscordRpcStatus {
                 enabled: true,
@@ -168,7 +168,7 @@ impl DiscordRpcClient {
         }
 
         let details = truncate_str(title, 120);
-        let state_text = truncate_str(&format!("Via GameHub · {}", store_label), 120);
+        let state_text = truncate_str(&format!("Via GameHub ({})", store_label), 120);
         let payload = json!({
             "cmd": "SET_ACTIVITY",
             "args": {
@@ -267,8 +267,8 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         s.to_string()
     } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
+        let mut out: String = s.chars().take(max_chars.saturating_sub(3)).collect();
+        out.push_str("...");
         out
     }
 }
