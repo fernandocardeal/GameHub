@@ -88,8 +88,11 @@ pub struct Game {
     pub play_count: u32,
     pub last_played: Option<u64>,
     pub playtime_seconds: u64,
+    pub native_playtime_seconds: u64,
+    pub external_playtime_seconds: u64,
     pub playtime_source: String,
     pub is_running: bool,
+    pub is_external_session: bool,
     pub session_started_at: Option<u64>,
     pub store_url: Option<String>,
     pub notes: Option<String>,
@@ -134,8 +137,11 @@ impl Game {
             play_count: 0,
             last_played: None,
             playtime_seconds: 0,
+            native_playtime_seconds: 0,
+            external_playtime_seconds: 0,
             playtime_source: "gamehub".to_string(),
             is_running: false,
+            is_external_session: false,
             session_started_at: None,
             store_url: None,
             notes: None,
@@ -204,6 +210,8 @@ pub struct GameUserMeta {
     #[serde(default)]
     pub tracked_playtime_seconds: u64,
     #[serde(default)]
+    pub external_session_seconds: u64,
+    #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
     pub status: String,
@@ -228,8 +236,11 @@ pub struct PlaySessionRecord {
 pub struct PlaytimeUpdateEvent {
     pub game_id: String,
     pub is_running: bool,
+    pub is_external_session: bool,
     pub session_started_at: Option<u64>,
     pub playtime_seconds: u64,
+    pub native_playtime_seconds: u64,
+    pub external_playtime_seconds: u64,
     pub play_count: u32,
     pub last_played: Option<u64>,
 }

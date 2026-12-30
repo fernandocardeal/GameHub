@@ -182,7 +182,16 @@ const el = {
   drawerStorePill: document.getElementById("drawer-store-pill"),
   drawerTitle: document.getElementById("drawer-title"),
   drawerRunningBanner: document.getElementById("drawer-running-banner"),
+  drawerRunningLabel: document.getElementById("drawer-running-label"),
   drawerSessionTimer: document.getElementById("drawer-session-timer"),
+  btnDrawerExternalSession: document.getElementById("btn-drawer-external-session"),
+  btnDrawerExternalSessionLabel: document.getElementById("btn-drawer-external-session-label"),
+  drawerPlaytimeBreakdown: document.getElementById("drawer-playtime-breakdown"),
+  drawerSplitNative: document.getElementById("drawer-split-native"),
+  drawerSplitExternal: document.getElementById("drawer-split-external"),
+  drawerNativeTimeLabel: document.getElementById("drawer-native-time-label"),
+  drawerNativeTimeValue: document.getElementById("drawer-native-time-value"),
+  drawerExternalTimeValue: document.getElementById("drawer-external-time-value"),
   drawerStatusPicker: document.getElementById("drawer-status-picker"),
   drawerTagsPicker: document.getElementById("drawer-tags-picker"),
   btnDrawerAddTag: document.getElementById("btn-drawer-add-tag"),
@@ -206,8 +215,13 @@ const el = {
   playtimeBackdrop: document.getElementById("playtime-backdrop"),
   playtimeModalGame: document.getElementById("playtime-modal-game"),
   playtimeForm: document.getElementById("playtime-form"),
+  playtimeBaseHeading: document.getElementById("playtime-base-heading"),
+  playtimeOverrideWrap: document.getElementById("playtime-override-wrap"),
+  playtimeOverrideNative: document.getElementById("playtime-override-native"),
   playtimeHoursInput: document.getElementById("playtime-hours-input"),
   playtimeMinutesInput: document.getElementById("playtime-minutes-input"),
+  playtimeExtHoursInput: document.getElementById("playtime-ext-hours-input"),
+  playtimeExtMinutesInput: document.getElementById("playtime-ext-minutes-input"),
   btnPlaytimeClose: document.getElementById("btn-playtime-close"),
   btnPlaytimeCancel: document.getElementById("btn-playtime-cancel"),
   drawerStatStore: document.getElementById("drawer-stat-store"),
@@ -588,10 +602,11 @@ function updateLiveSessionTimers() {
   const primaryElapsed = formatSessionElapsed(primary.session_started_at);
   el.activeSessionPill.classList.remove("hidden");
   el.activeSessionPill.dataset.gameId = primary.id;
+  const singlePrefix = primary.is_external_session ? "Sessão externa:" : "Jogando";
   el.activeSessionPill.innerHTML =
     running.length === 1
-      ? `<span class="running-dot" style="background: var(--success)"></span><span>Jogando ${escapeHtml(primary.title)} (${primaryElapsed})</span>`
-      : `<span class="running-dot" style="background: var(--success)"></span><span>${running.length} jogos em execução (${primaryElapsed})</span>`;
+      ? `<span class="running-dot" style="background: var(--success)"></span><span>${singlePrefix} ${escapeHtml(primary.title)} (${primaryElapsed})</span>`
+      : `<span class="running-dot" style="background: var(--success)"></span><span>${running.length} sessões ativas (${primaryElapsed})</span>`;
 
   for (const game of running) {
     const label = formatSessionElapsed(game.session_started_at);
@@ -606,9 +621,25 @@ function updateLiveSessionTimers() {
   if (state.selectedGameId) {
     const sel = running.find((g) => g.id === state.selectedGameId);
     if (sel) {
-      el.drawerSessionTimer.textContent = formatSessionElapsed(sel.session_started_at);
+      const timerNode = document.getElementById("drawer-session-timer");
+      if (timerNode) timerNode.textContent = formatSessionElapsed(sel.session_started_at);
     }
   }
+}
+
+function platformTimeLabel(game) {
+  if (game.playtime_source === "steam") return "Tempo na Steam";
+  if (game.playtime_source === "epic") return "Tempo na Epic Games";
+  return `Tempo no PC (${storeLabel(game.store)})`;
+}
+
+function playtimeTooltipText(game) {
+  const ext = Number(game.external_playtime_seconds || 0);
+  const nat = Number(game.native_playtime_seconds ?? game.playtime_seconds ?? 0);
+  if (ext > 0) {
+    return `Total: ${formatPlaytime(game.playtime_seconds, "0 min")} (${platformTimeLabel(game)}: ${formatPlaytime(nat, "0 min")} | Sessão externa: ${formatPlaytime(ext, "0 min")})`;
+  }
+  return playtimeSourceLabel(game.playtime_source);
 }
 
 function playtimeSourceLabel(src) {
@@ -963,11 +994,11 @@ function createGridCard(game) {
   const color = storeColor(game.store);
   const ptText = formatPlaytime(game.playtime_seconds, "");
   const ptPill = ptText
-    ? `<div class="card-playtime-pill" data-playtime-slot title="${escapeHtml(playtimeSourceLabel(game.playtime_source))}">${UI_ICONS.clock}<span>${escapeHtml(ptText)}</span></div>`
+    ? `<div class="card-playtime-pill" data-playtime-slot title="${escapeHtml(playtimeTooltipText(game))}">${UI_ICONS.clock}<span>${escapeHtml(ptText)}</span></div>`
     : "";
   const sessionText = game.is_running ? formatSessionElapsed(game.session_started_at) : "";
   const runPill = game.is_running
-    ? `<div class="running-pill"><span class="running-dot"></span><span data-session-timer>${sessionText}</span></div>`
+    ? `<div class="running-pill${game.is_external_session ? " is-external" : ""}"><span class="running-dot"></span>${game.is_external_session ? "<span>Externa </span>" : ""}<span data-session-timer>${sessionText}</span></div>`
     : "";
   const statusBadge = createStatusBadgeHtml(game.status, "card-status-badge");
 
@@ -1058,7 +1089,7 @@ function createListRow(game) {
       ${icon}
       <span>${escapeHtml(label)}</span>
     </div>
-    <div class="row-playtime" data-playtime-slot title="${escapeHtml(playtimeSourceLabel(game.playtime_source))}">${ptCell}</div>
+    <div class="row-playtime" data-playtime-slot title="${escapeHtml(playtimeTooltipText(game))}">${ptCell}</div>
     <div class="row-size" data-size-slot>${formatBytes(game.size_bytes)}</div>
     <div class="row-actions">
       <button class="btn-row-icon btn-edit" title="Editar inicializador">${UI_ICONS.edit}</button>
@@ -1882,12 +1913,29 @@ async function runCheckWishlistPrices(silent = false) {
 
 function openPlaytimeModal(game) {
   state.playtimeEditGameId = game.id;
-  const totalMins = Math.floor((game.playtime_seconds || 0) / 60);
+  const nativeSecs = Number(game.native_playtime_seconds ?? game.playtime_seconds ?? 0);
+  const extSecs = Number(game.external_playtime_seconds || 0);
+  const baseMins = Math.floor(nativeSecs / 60);
+  const extMins = Math.floor(extSecs / 60);
+  const isStoreSynced = game.playtime_source === "steam" || game.playtime_source === "epic";
+
   el.playtimeModalGame.textContent = game.title;
-  el.playtimeHoursInput.value = String(Math.floor(totalMins / 60));
-  el.playtimeMinutesInput.value = String(totalMins % 60);
+  el.playtimeBaseHeading.textContent = platformTimeLabel(game);
+  el.playtimeOverrideWrap.classList.toggle("hidden", !isStoreSynced);
+  el.playtimeOverrideNative.checked = !isStoreSynced;
+  el.playtimeHoursInput.disabled = isStoreSynced;
+  el.playtimeMinutesInput.disabled = isStoreSynced;
+
+  el.playtimeHoursInput.value = String(Math.floor(baseMins / 60));
+  el.playtimeMinutesInput.value = String(baseMins % 60);
+  el.playtimeExtHoursInput.value = String(Math.floor(extMins / 60));
+  el.playtimeExtMinutesInput.value = String(extMins % 60);
+
   el.playtimeBackdrop.classList.remove("hidden");
-  setTimeout(() => el.playtimeHoursInput.focus(), 40);
+  setTimeout(
+    () => (isStoreSynced ? el.playtimeExtHoursInput : el.playtimeHoursInput).focus(),
+    40
+  );
 }
 
 function closePlaytimeModal() {
@@ -1961,10 +2009,24 @@ async function handleLaunchGame(game) {
   }
 }
 
+async function handleStartExternalSession(game) {
+  try {
+    await api.startExternalSession(game.id);
+    showToast(`Contador de sessão externa iniciado para ${game.title}!`);
+  } catch (err) {
+    showToast(String(err), true);
+  }
+}
+
 async function handleStopGame(game) {
   try {
+    const wasExt = Boolean(game.is_external_session);
     await api.stopGame(game.id);
-    showToast(`${game.title} encerrado.`);
+    showToast(
+      wasExt
+        ? `Sessão externa de ${game.title} encerrada. Tempo somado ao total!`
+        : `${game.title} encerrado.`
+    );
   } catch (err) {
     showToast(String(err), true);
   }
@@ -2076,7 +2138,7 @@ function renderDrawer(game) {
 
   el.drawerStatStore.textContent = label;
   el.drawerStatPlaytime.textContent = formatPlaytime(game.playtime_seconds, "Não jogado");
-  el.drawerStatPlaytime.title = playtimeSourceLabel(game.playtime_source);
+  el.drawerStatPlaytime.title = playtimeTooltipText(game);
   el.drawerStatPlays.textContent = String(game.play_count || 0);
   el.drawerStatSize.textContent = formatBytes(game.size_bytes);
   el.drawerLaunchInfo.textContent = describeLaunchMethod(game.launch);
@@ -2084,13 +2146,41 @@ function renderDrawer(game) {
 
   el.drawerRunningBanner.classList.toggle("hidden", !game.is_running);
   if (game.is_running) {
-    el.drawerSessionTimer.textContent = formatSessionElapsed(game.session_started_at);
+    const prefix = game.is_external_session
+      ? "Sessão externa em andamento | Tempo atual: "
+      : "Em execução | Sessão atual: ";
+    el.drawerRunningLabel.innerHTML = `${prefix}<strong id="drawer-session-timer">${formatSessionElapsed(game.session_started_at)}</strong>`;
   }
 
   el.btnDrawerPlay.classList.toggle("is-stop", Boolean(game.is_running));
   el.btnDrawerPlay.innerHTML = game.is_running
-    ? `${UI_ICONS.stop}<span>Parar Execução</span>`
+    ? `${UI_ICONS.stop}<span>${game.is_external_session ? "Parar Sessão Externa" : "Parar Execução"}</span>`
     : `${UI_ICONS.play}<span>Jogar Agora</span>`;
+
+  // External Session Counter Button
+  const isLocalRunning = Boolean(game.is_running && !game.is_external_session);
+  const isExtRunning = Boolean(game.is_running && game.is_external_session);
+  el.btnDrawerExternalSession.classList.toggle("hidden", isLocalRunning);
+  el.btnDrawerExternalSession.classList.toggle("is-active", isExtRunning);
+  el.btnDrawerExternalSession.innerHTML = isExtRunning
+    ? `${UI_ICONS.stop}<span>Parar contador de sessão externa</span>`
+    : `${UI_ICONS.clock}<span>Iniciar contador para sessão externa</span>`;
+
+  // Platform vs External Session Breakdown
+  const nativeSecs = Number(game.native_playtime_seconds ?? game.playtime_seconds ?? 0);
+  const extSecs = Number(game.external_playtime_seconds || 0);
+  const showBreakdown = extSecs > 0 || isExtRunning;
+  el.drawerPlaytimeBreakdown.classList.toggle("hidden", !showBreakdown);
+  if (showBreakdown) {
+    const sum = Math.max(1, nativeSecs + extSecs);
+    const natPct = Math.round((nativeSecs / sum) * 100);
+    const extPct = 100 - natPct;
+    el.drawerSplitNative.style.width = `${natPct}%`;
+    el.drawerSplitExternal.style.width = `${extPct}%`;
+    el.drawerNativeTimeLabel.textContent = platformTimeLabel(game);
+    el.drawerNativeTimeValue.textContent = formatPlaytime(nativeSecs, "0 min");
+    el.drawerExternalTimeValue.textContent = formatPlaytime(extSecs, "0 min");
+  }
 
   // Status chips
   el.drawerStatusPicker.querySelectorAll(".status-chip").forEach((chip) => {
@@ -2784,7 +2874,9 @@ function handleContextMenu(e) {
       const items = [
         game.is_running
           ? {
-              label: `Parar Execução (${formatSessionElapsed(game.session_started_at)})`,
+              label: game.is_external_session
+                ? `Parar Sessão Externa (${formatSessionElapsed(game.session_started_at)})`
+                : `Parar Execução (${formatSessionElapsed(game.session_started_at)})`,
               icon: UI_ICONS.stop,
               variant: "danger",
               action: () => handleStopGame(game),
@@ -2795,6 +2887,15 @@ function handleContextMenu(e) {
               variant: "primary",
               action: () => handleLaunchGame(game),
             },
+        ...(!game.is_running
+          ? [
+              {
+                label: "Iniciar contador para sessão externa",
+                icon: UI_ICONS.clock,
+                action: () => handleStartExternalSession(game),
+              },
+            ]
+          : []),
         { label: "Editar Inicializador", icon: UI_ICONS.edit, action: () => openEditorModal(game) },
         {
           label: "Buscar Capa Online",
@@ -3227,24 +3328,40 @@ function bindEvents() {
   el.playtimeBackdrop.addEventListener("click", (e) => {
     if (e.target === el.playtimeBackdrop) closePlaytimeModal();
   });
+  el.playtimeOverrideNative.addEventListener("change", () => {
+    const allow = el.playtimeOverrideNative.checked;
+    el.playtimeHoursInput.disabled = !allow;
+    el.playtimeMinutesInput.disabled = !allow;
+  });
   el.playtimeForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const gid = state.playtimeEditGameId;
     if (!gid) return;
     const hrs = Math.max(0, parseInt(el.playtimeHoursInput.value, 10) || 0);
     const mins = Math.max(0, Math.min(59, parseInt(el.playtimeMinutesInput.value, 10) || 0));
-    const totalSecs = hrs * 3600 + mins * 60;
+    const extHrs = Math.max(0, parseInt(el.playtimeExtHoursInput.value, 10) || 0);
+    const extMins = Math.max(0, Math.min(59, parseInt(el.playtimeExtMinutesInput.value, 10) || 0));
+
+    const updateBase = el.playtimeOverrideNative.checked;
+    const baseSecs = updateBase ? hrs * 3600 + mins * 60 : null;
+    const extSecs = extHrs * 3600 + extMins * 60;
     try {
-      const saved = await api.setGamePlaytime(gid, totalSecs);
+      const [totalSaved, nativeSaved, extSaved] = await api.setGamePlaytime(
+        gid,
+        baseSecs,
+        extSecs
+      );
       const g = state.games.find((x) => x.id === gid);
       if (g) {
-        g.playtime_seconds = saved;
-        g.playtime_source = "gamehub";
+        g.playtime_seconds = totalSaved;
+        g.native_playtime_seconds = nativeSaved;
+        g.external_playtime_seconds = extSaved;
+        if (updateBase) g.playtime_source = "gamehub";
       }
       closePlaytimeModal();
       renderLibrary();
       if (g && state.selectedGameId === gid) renderDrawer(g);
-      showToast(`Tempo jogado atualizado para ${formatPlaytime(saved, "0 min")}!`);
+      showToast(`Tempo jogado atualizado! Total: ${formatPlaytime(totalSaved, "0 min")}`);
     } catch (err) {
       showToast(String(err), true);
     }
@@ -3684,6 +3801,12 @@ function bindEvents() {
     if (g.is_running) handleStopGame(g);
     else handleLaunchGame(g);
   });
+  el.btnDrawerExternalSession.addEventListener("click", () => {
+    const g = state.games.find((x) => x.id === state.selectedGameId);
+    if (!g) return;
+    if (g.is_running && g.is_external_session) handleStopGame(g);
+    else if (!g.is_running) handleStartExternalSession(g);
+  });
   el.btnDrawerFav.addEventListener("click", () => {
     const g = state.games.find((x) => x.id === state.selectedGameId);
     if (g) handleToggleFavorite(g);
@@ -3913,9 +4036,17 @@ api.onPlaytimeChanged((payload) => {
   const game = state.games.find((g) => g.id === payload.game_id);
   if (!game) return;
   const wasRunning = game.is_running;
+  const wasExternal = Boolean(game.is_external_session);
   game.is_running = Boolean(payload.is_running);
+  game.is_external_session = Boolean(payload.is_external_session);
   game.session_started_at = payload.session_started_at || null;
   if (typeof payload.playtime_seconds === "number") game.playtime_seconds = payload.playtime_seconds;
+  if (typeof payload.native_playtime_seconds === "number") {
+    game.native_playtime_seconds = payload.native_playtime_seconds;
+  }
+  if (typeof payload.external_playtime_seconds === "number") {
+    game.external_playtime_seconds = payload.external_playtime_seconds;
+  }
   if (typeof payload.play_count === "number") game.play_count = payload.play_count;
   if (payload.last_played) game.last_played = payload.last_played;
 
@@ -3924,7 +4055,7 @@ api.onPlaytimeChanged((payload) => {
   else renderLibrary();
   updateLiveSessionTimers();
   if (state.selectedGameId === game.id) renderDrawer(game);
-  if (wasRunning && !game.is_running) {
+  if (wasRunning && !game.is_running && !wasExternal) {
     showToast(`Sessão de ${game.title} finalizada. Tempo salvo!`);
   }
 });

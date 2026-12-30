@@ -670,6 +670,23 @@ pub fn add_tracked_playtime(
     Ok(cloned)
 }
 
+pub fn add_external_session_playtime(
+    state: &mut PersistedData,
+    game_id: &str,
+    delta_secs: u64,
+) -> Result<GameUserMeta, String> {
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    if delta_secs > 0 {
+        meta.external_session_seconds = meta.external_session_seconds.saturating_add(delta_secs);
+        meta.last_played = Some(now_unix_secs());
+    }
+    let cloned = meta.clone();
+    if delta_secs > 0 {
+        save_state(state)?;
+    }
+    Ok(cloned)
+}
+
 pub fn set_custom_cover(
     state: &mut PersistedData,
     game_id: &str,
@@ -696,13 +713,20 @@ pub fn update_settings(
 pub fn set_manual_playtime(
     state: &mut PersistedData,
     game_id: &str,
-    total_seconds: u64,
-) -> Result<u64, String> {
+    base_seconds: Option<u64>,
+    external_seconds: Option<u64>,
+) -> Result<(u64, u64), String> {
     let meta = state.game_meta.entry(game_id.to_string()).or_default();
-    meta.tracked_playtime_seconds = total_seconds;
-    meta.manual_playtime_override = true;
+    if let Some(base) = base_seconds {
+        meta.tracked_playtime_seconds = base;
+        meta.manual_playtime_override = true;
+    }
+    if let Some(ext) = external_seconds {
+        meta.external_session_seconds = ext;
+    }
+    let res = (meta.tracked_playtime_seconds, meta.external_session_seconds);
     save_state(state)?;
-    Ok(total_seconds)
+    Ok(res)
 }
 
 pub fn set_game_save_config(

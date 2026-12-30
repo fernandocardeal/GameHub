@@ -1,6 +1,6 @@
 [package]
 name = "gamehub"
-version = "0.5.0"
+version = "0.6.0"
 description = "GameHub — Unified Game Launcher built with Rust and Tauri v2"
 authors = ["GameHub"]
 edition = "2021"

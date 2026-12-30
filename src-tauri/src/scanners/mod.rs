@@ -18,7 +18,7 @@ use std::time::Instant;
 
 pub fn build_library(
     state: &PersistedData,
-    running_sessions: &HashMap<String, u64>,
+    running_sessions: &HashMap<String, (u64, bool)>,
 ) -> LibrarySnapshot {
     let started = Instant::now();
 
@@ -99,8 +99,11 @@ pub fn build_library(
             play_count: 0,
             last_played: None,
             playtime_seconds: 0,
+            native_playtime_seconds: 0,
+            external_playtime_seconds: 0,
             playtime_source: "gamehub".to_string(),
             is_running: false,
+            is_external_session: false,
             session_started_at: None,
             store_url: None,
             notes: custom.notes.clone(),
@@ -112,8 +115,12 @@ pub fn build_library(
 
     // Apply user metadata, cached sizes, playtime, store URLs & launcher overrides to EVERY game
     for game in &mut all_games {
-        if let Some(&started_at) = running_sessions.get(&game.id) {
+        // Capture native platform playtime reported by store scanners (Steam / Epic) before adding external sessions
+        game.native_playtime_seconds = game.playtime_seconds;
+
+        if let Some(&(started_at, is_ext)) = running_sessions.get(&game.id) {
             game.is_running = true;
+            game.is_external_session = is_ext;
             game.session_started_at = Some(started_at);
         }
         if game.store_url.is_none() {
@@ -135,16 +142,22 @@ pub fn build_library(
                 }
             }
 
-            // Use GameHub tracked playtime when manually overridden OR for games without native store playtime
+            // Base / platform playtime (native store playtime or PC GameHub-tracked playtime)
             if meta.manual_playtime_override {
-                game.playtime_seconds = meta.tracked_playtime_seconds;
+                game.native_playtime_seconds = meta.tracked_playtime_seconds;
                 game.playtime_source = "gamehub".to_string();
-            } else if game.playtime_source == "gamehub" || game.playtime_seconds == 0 {
+            } else if game.playtime_source == "gamehub" || game.native_playtime_seconds == 0 {
                 if meta.tracked_playtime_seconds > 0 {
-                    game.playtime_seconds = meta.tracked_playtime_seconds;
+                    game.native_playtime_seconds = meta.tracked_playtime_seconds;
                     game.playtime_source = "gamehub".to_string();
                 }
             }
+
+            // Add accumulated External Session playtime (web, console, mobile) on top of platform time!
+            game.external_playtime_seconds = meta.external_session_seconds;
+            game.playtime_seconds = game
+                .native_playtime_seconds
+                .saturating_add(game.external_playtime_seconds);
 
             // Apply cached disk size when store scanner didn't provide one
             if game.size_bytes.is_none() {
@@ -324,5 +337,30 @@ mod tests {
             has_native_playtime,
             "Deve ler horas jogadas nativas da Steam / Epic v2"
         );
+    }
+
+    #[test]
+    fn sums_native_and_external_session_playtime() {
+        let mut state = PersistedData::default();
+        let snap_base = build_library(&state, &HashMap::new());
+        if let Some(steam_game) = snap_base
+            .games
+            .iter()
+            .find(|g| g.store == "steam" && g.native_playtime_seconds > 0)
+        {
+            let gid = steam_game.id.clone();
+            let orig_native = steam_game.native_playtime_seconds;
+            state
+                .game_meta
+                .entry(gid.clone())
+                .or_default()
+                .external_session_seconds = 3600;
+
+            let snap_after = build_library(&state, &HashMap::new());
+            let updated = snap_after.games.iter().find(|g| g.id == gid).unwrap();
+            assert_eq!(updated.native_playtime_seconds, orig_native);
+            assert_eq!(updated.external_playtime_seconds, 3600);
+            assert_eq!(updated.playtime_seconds, orig_native + 3600);
+        }
     }
 }

@@ -18,6 +18,9 @@ export const api = {
 
   launchGame: (gameId) => getInvoke()("launch_game", { gameId }),
 
+  startExternalSession: (gameId) =>
+    getInvoke()("start_external_session", { gameId }),
+
   stopGame: (gameId) => getInvoke()("stop_game", { gameId }),
 
   openGameFolder: (gameId) => getInvoke()("open_game_folder", { gameId }),
@@ -42,8 +45,8 @@ export const api = {
 
   checkWishlistPrices: () => getInvoke()("check_wishlist_prices"),
 
-  setGamePlaytime: (gameId, totalSeconds) =>
-    getInvoke()("set_game_playtime", { gameId, totalSeconds }),
+  setGamePlaytime: (gameId, baseSeconds, externalSeconds) =>
+    getInvoke()("set_game_playtime", { gameId, baseSeconds, externalSeconds }),
 
   setGameSaveConfig: (gameId, saveDir, autoBackup) =>
     getInvoke()("set_game_save_config", { gameId, saveDir, autoBackup }),

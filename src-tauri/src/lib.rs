@@ -42,7 +42,9 @@ pub struct ActiveSession {
     pub grace_until: Option<Instant>,
     pub direct_pid: Option<u32>,
     pub accumulate_in_gamehub: bool,
-    pub base_playtime_seconds: u64,
+    pub is_external_session: bool,
+    pub native_playtime_seconds: u64,
+    pub base_external_seconds: u64,
     pub session_added_seconds: u64,
     pub play_count: u32,
 }
@@ -54,12 +56,14 @@ pub struct AppState {
     discord_rpc: Arc<Mutex<DiscordRpcClient>>,
 }
 
-fn running_start_map(sessions: &Mutex<HashMap<String, ActiveSession>>) -> HashMap<String, u64> {
+fn running_start_map(
+    sessions: &Mutex<HashMap<String, ActiveSession>>,
+) -> HashMap<String, (u64, bool)> {
     sessions
         .lock()
         .map(|map| {
             map.iter()
-                .map(|(k, v)| (k.clone(), v.started_at_unix))
+                .map(|(k, v)| (k.clone(), (v.started_at_unix, v.is_external_session)))
                 .collect()
         })
         .unwrap_or_default()
@@ -98,7 +102,11 @@ fn build_tray_menu(app: &AppHandle, games: &[Game]) -> tauri::Result<Menu<tauri:
         let sep = PredefinedMenuItem::separator(app)?;
         menu.append(&sep)?;
         for g in running.iter().take(2) {
-            let label = format!("Em execucao: {}", truncate_menu_label(&g.title, 30));
+            let label = if g.is_external_session {
+                format!("Sessao externa: {}", truncate_menu_label(&g.title, 28))
+            } else {
+                format!("Em execucao: {}", truncate_menu_label(&g.title, 30))
+            };
             let info_item = MenuItem::with_id(
                 app,
                 format!("tray_info:{}", g.id),
@@ -107,10 +115,15 @@ fn build_tray_menu(app: &AppHandle, games: &[Game]) -> tauri::Result<Menu<tauri:
                 None::<&str>,
             )?;
             menu.append(&info_item)?;
+            let stop_label = if g.is_external_session {
+                format!("Parar contador: {}", truncate_menu_label(&g.title, 26))
+            } else {
+                format!("Parar {}", truncate_menu_label(&g.title, 28))
+            };
             let stop_item = MenuItem::with_id(
                 app,
                 format!("tray_stop:{}", g.id),
-                format!("Parar {}", truncate_menu_label(&g.title, 28)),
+                stop_label,
                 true,
                 None::<&str>,
             )?;
@@ -188,10 +201,15 @@ fn sync_discord_now(
                 .iter()
                 .find(|g| g.is_running)
                 .map(|g| {
+                    let store_label = if g.is_external_session {
+                        format!("Sessao Externa - {}", resolve_store_display_name(&g.store))
+                    } else {
+                        resolve_store_display_name(&g.store)
+                    };
                     (
                         g.id.clone(),
                         g.title.clone(),
-                        resolve_store_display_name(&g.store),
+                        store_label,
                         g.session_started_at.unwrap_or_else(storage::now_unix_secs),
                     )
                 })
@@ -235,7 +253,8 @@ fn spawn_background_watcher(
         let now_unix = storage::now_unix_secs();
         let mut events_to_emit: Vec<PlaytimeUpdateEvent> = Vec::new();
         let mut ended_ids: Vec<String> = Vec::new();
-        let mut updated_running_states: Vec<(String, bool, Option<u64>, u64)> = Vec::new();
+        let mut updated_running_states: Vec<(String, bool, bool, Option<u64>, u64, u64, u64)> =
+            Vec::new();
         let mut tray_needs_refresh = false;
 
         if let Ok(mut sessions) = sessions_arc.lock() {
@@ -250,7 +269,9 @@ fn spawn_background_watcher(
                             grace_until: None,
                             direct_pid: detected.get(game_id).and_then(|v| v.first().copied()),
                             accumulate_in_gamehub: accumulate,
-                            base_playtime_seconds: game.playtime_seconds,
+                            is_external_session: false,
+                            native_playtime_seconds: game.native_playtime_seconds,
+                            base_external_seconds: game.external_playtime_seconds,
                             session_added_seconds: 0,
                             play_count: game.play_count,
                         };
@@ -259,14 +280,20 @@ fn spawn_background_watcher(
                         updated_running_states.push((
                             game_id.clone(),
                             true,
+                            false,
                             Some(now_unix),
                             game.playtime_seconds,
+                            game.native_playtime_seconds,
+                            game.external_playtime_seconds,
                         ));
                         events_to_emit.push(PlaytimeUpdateEvent {
                             game_id: game_id.clone(),
                             is_running: true,
+                            is_external_session: false,
                             session_started_at: Some(now_unix),
                             playtime_seconds: game.playtime_seconds,
+                            native_playtime_seconds: game.native_playtime_seconds,
+                            external_playtime_seconds: game.external_playtime_seconds,
                             play_count: game.play_count,
                             last_played: Some(now_unix),
                         });
@@ -274,8 +301,59 @@ fn spawn_background_watcher(
                 }
             }
 
-            // 2. Update existing sessions: checkpoint running games or finalize exited games
+            // 2. Update existing sessions: checkpoint running games (including manual external sessions!) or finalize exited games
             for (game_id, session) in sessions.iter_mut() {
+                if session.is_external_session {
+                    // External sessions (web/console/mobile) stay active until user clicks Stop!
+                    let since_flush = session.last_flush.elapsed().as_secs();
+                    if since_flush >= 30 {
+                        session.session_added_seconds =
+                            session.session_added_seconds.saturating_add(since_flush);
+                        session.last_flush = now_inst;
+
+                        let new_ext = if let Ok(mut persisted) = persisted_arc.lock() {
+                            storage::add_external_session_playtime(
+                                &mut persisted,
+                                game_id,
+                                since_flush,
+                            )
+                            .map(|m| m.external_session_seconds)
+                            .unwrap_or(
+                                session
+                                    .base_external_seconds
+                                    .saturating_add(session.session_added_seconds),
+                            )
+                        } else {
+                            session
+                                .base_external_seconds
+                                .saturating_add(session.session_added_seconds)
+                        };
+
+                        let new_total = session.native_playtime_seconds.saturating_add(new_ext);
+                        updated_running_states.push((
+                            game_id.clone(),
+                            true,
+                            true,
+                            Some(session.started_at_unix),
+                            new_total,
+                            session.native_playtime_seconds,
+                            new_ext,
+                        ));
+                        events_to_emit.push(PlaytimeUpdateEvent {
+                            game_id: game_id.clone(),
+                            is_running: true,
+                            is_external_session: true,
+                            session_started_at: Some(session.started_at_unix),
+                            playtime_seconds: new_total,
+                            native_playtime_seconds: session.native_playtime_seconds,
+                            external_playtime_seconds: new_ext,
+                            play_count: session.play_count,
+                            last_played: Some(now_unix),
+                        });
+                    }
+                    continue;
+                }
+
                 let is_detected = detected.contains_key(game_id);
                 let in_grace = session
                     .grace_until
@@ -296,37 +374,44 @@ fn spawn_background_watcher(
                             session.session_added_seconds.saturating_add(since_flush);
                         session.last_flush = now_inst;
 
-                        let new_total = if session.accumulate_in_gamehub {
+                        let new_native = if session.accumulate_in_gamehub {
                             if let Ok(mut persisted) = persisted_arc.lock() {
                                 storage::add_tracked_playtime(&mut persisted, game_id, since_flush)
                                     .map(|m| m.tracked_playtime_seconds)
                                     .unwrap_or(
                                         session
-                                            .base_playtime_seconds
+                                            .native_playtime_seconds
                                             .saturating_add(session.session_added_seconds),
                                     )
                             } else {
                                 session
-                                    .base_playtime_seconds
+                                    .native_playtime_seconds
                                     .saturating_add(session.session_added_seconds)
                             }
                         } else {
                             session
-                                .base_playtime_seconds
+                                .native_playtime_seconds
                                 .saturating_add(session.session_added_seconds)
                         };
 
+                        let new_total = new_native.saturating_add(session.base_external_seconds);
                         updated_running_states.push((
                             game_id.clone(),
                             true,
+                            false,
                             Some(session.started_at_unix),
                             new_total,
+                            new_native,
+                            session.base_external_seconds,
                         ));
                         events_to_emit.push(PlaytimeUpdateEvent {
                             game_id: game_id.clone(),
                             is_running: true,
+                            is_external_session: false,
                             session_started_at: Some(session.started_at_unix),
                             playtime_seconds: new_total,
+                            native_playtime_seconds: new_native,
+                            external_playtime_seconds: session.base_external_seconds,
                             play_count: session.play_count,
                             last_played: Some(now_unix),
                         });
@@ -341,7 +426,7 @@ fn spawn_background_watcher(
                     let total_session_secs =
                         now_unix.saturating_sub(session.started_at_unix);
 
-                    let final_total = if let Ok(mut persisted) = persisted_arc.lock() {
+                    let final_native = if let Ok(mut persisted) = persisted_arc.lock() {
                         let _ = storage::record_play_session(
                             &mut persisted,
                             game_id,
@@ -353,27 +438,39 @@ fn spawn_background_watcher(
                                 .map(|m| m.tracked_playtime_seconds)
                                 .unwrap_or(
                                     session
-                                        .base_playtime_seconds
+                                        .native_playtime_seconds
                                         .saturating_add(session.session_added_seconds),
                                 )
                         } else {
                             session
-                                .base_playtime_seconds
+                                .native_playtime_seconds
                                 .saturating_add(session.session_added_seconds)
                         }
                     } else {
                         session
-                            .base_playtime_seconds
+                            .native_playtime_seconds
                             .saturating_add(session.session_added_seconds)
                     };
 
+                    let final_total = final_native.saturating_add(session.base_external_seconds);
                     tray_needs_refresh = true;
-                    updated_running_states.push((game_id.clone(), false, None, final_total));
+                    updated_running_states.push((
+                        game_id.clone(),
+                        false,
+                        false,
+                        None,
+                        final_total,
+                        final_native,
+                        session.base_external_seconds,
+                    ));
                     events_to_emit.push(PlaytimeUpdateEvent {
                         game_id: game_id.clone(),
                         is_running: false,
+                        is_external_session: false,
                         session_started_at: None,
                         playtime_seconds: final_total,
+                        native_playtime_seconds: final_native,
+                        external_playtime_seconds: session.base_external_seconds,
                         play_count: session.play_count,
                         last_played: Some(now_unix),
                     });
@@ -388,11 +485,16 @@ fn spawn_background_watcher(
 
         if !updated_running_states.is_empty() {
             if let Ok(mut cached) = last_games_arc.lock() {
-                for (id, running, started_at, total_pt) in updated_running_states {
+                for (id, running, is_ext, started_at, total_pt, native_pt, ext_pt) in
+                    updated_running_states
+                {
                     if let Some(g) = cached.iter_mut().find(|x| x.id == id) {
                         g.is_running = running;
+                        g.is_external_session = is_ext;
                         g.session_started_at = started_at;
                         g.playtime_seconds = total_pt;
+                        g.native_playtime_seconds = native_pt;
+                        g.external_playtime_seconds = ext_pt;
                     }
                 }
             }
@@ -514,7 +616,9 @@ fn launch_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Res
             grace_until: Some(now_inst + Duration::from_secs(45)),
             direct_pid,
             accumulate_in_gamehub: accumulate,
-            base_playtime_seconds: game.playtime_seconds,
+            is_external_session: false,
+            native_playtime_seconds: game.native_playtime_seconds,
+            base_external_seconds: game.external_playtime_seconds,
             session_added_seconds: 0,
             play_count,
         });
@@ -523,6 +627,7 @@ fn launch_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Res
     if let Ok(mut cached) = state.last_games.lock() {
         if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
             g.is_running = true;
+            g.is_external_session = false;
             g.session_started_at = Some(now_unix);
             g.play_count = play_count;
             g.last_played = last_played;
@@ -534,8 +639,11 @@ fn launch_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Res
         PlaytimeUpdateEvent {
             game_id: game_id.to_string(),
             is_running: true,
+            is_external_session: false,
             session_started_at: Some(now_unix),
             playtime_seconds: game.playtime_seconds,
+            native_playtime_seconds: game.native_playtime_seconds,
+            external_playtime_seconds: game.external_playtime_seconds,
             play_count,
             last_played,
         },
@@ -552,6 +660,88 @@ fn launch_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Res
     Ok(())
 }
 
+fn start_external_session_internal(
+    game_id: &str,
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<(), String> {
+    let game = {
+        let cached = state
+            .last_games
+            .lock()
+            .map_err(|_| "Erro ao ler biblioteca".to_string())?;
+        cached
+            .iter()
+            .find(|g| g.id == game_id)
+            .cloned()
+            .ok_or_else(|| format!("Jogo não encontrado: {}", game_id))?
+    };
+
+    if let Ok(sessions) = state.active_sessions.lock() {
+        if sessions.contains_key(game_id) {
+            return Err("Este jogo já possui uma sessão em andamento.".to_string());
+        }
+    }
+
+    let (play_count, last_played) = if let Ok(mut persisted) = state.persisted.lock() {
+        match storage::record_launch(&mut persisted, game_id) {
+            Ok(meta) => (meta.play_count, meta.last_played),
+            Err(_) => (game.play_count + 1, Some(storage::now_unix_secs())),
+        }
+    } else {
+        (game.play_count + 1, Some(storage::now_unix_secs()))
+    };
+
+    let now_unix = storage::now_unix_secs();
+    let now_inst = Instant::now();
+
+    if let Ok(mut sessions) = state.active_sessions.lock() {
+        sessions.insert(
+            game_id.to_string(),
+            ActiveSession {
+                started_at_unix: now_unix,
+                last_flush: now_inst,
+                grace_until: None,
+                direct_pid: None,
+                accumulate_in_gamehub: false,
+                is_external_session: true,
+                native_playtime_seconds: game.native_playtime_seconds,
+                base_external_seconds: game.external_playtime_seconds,
+                session_added_seconds: 0,
+                play_count,
+            },
+        );
+    }
+
+    if let Ok(mut cached) = state.last_games.lock() {
+        if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
+            g.is_running = true;
+            g.is_external_session = true;
+            g.session_started_at = Some(now_unix);
+            g.play_count = play_count;
+            g.last_played = last_played;
+        }
+    }
+
+    let _ = app.emit(
+        "playtime-changed",
+        PlaytimeUpdateEvent {
+            game_id: game_id.to_string(),
+            is_running: true,
+            is_external_session: true,
+            session_started_at: Some(now_unix),
+            playtime_seconds: game.playtime_seconds,
+            native_playtime_seconds: game.native_playtime_seconds,
+            external_playtime_seconds: game.external_playtime_seconds,
+            play_count,
+            last_played,
+        },
+    );
+
+    refresh_tray_menu(app);
+    Ok(())
+}
+
 fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Result<(), String> {
     let game = {
         let cached = state
@@ -565,15 +755,22 @@ fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Resul
             .ok_or_else(|| format!("Jogo não encontrado: {}", game_id))?
     };
 
-    let extra_pids: Vec<u32> = state
+    let (is_external_sess, extra_pids): (bool, Vec<u32>) = state
         .active_sessions
         .lock()
         .ok()
-        .and_then(|s| s.get(game_id).and_then(|sess| sess.direct_pid))
-        .into_iter()
-        .collect();
+        .and_then(|s| {
+            s.get(game_id)
+                .map(|sess| (sess.is_external_session, sess.direct_pid.into_iter().collect()))
+        })
+        .unwrap_or((game.is_external_session, Vec::new()));
 
-    let term_result = tracker::terminate_game_processes(&game, &extra_pids);
+    // Only attempt to terminate Windows OS processes for real PC game sessions (not manual external timers!)
+    let term_result = if is_external_sess {
+        Ok(0)
+    } else {
+        tracker::terminate_game_processes(&game, &extra_pids)
+    };
 
     let removed_session = state
         .active_sessions
@@ -582,7 +779,7 @@ fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Resul
         .and_then(|mut s| s.remove(game_id));
 
     let now_unix = storage::now_unix_secs();
-    let final_playtime = if let Some(sess) = removed_session {
+    let (final_native, final_external) = if let Some(sess) = removed_session {
         let remaining = sess.last_flush.elapsed().as_secs();
         let total_session_secs = now_unix.saturating_sub(sess.started_at_unix);
         if let Ok(mut persisted) = state.persisted.lock() {
@@ -592,29 +789,65 @@ fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Resul
                 sess.started_at_unix,
                 total_session_secs,
             );
-            if sess.accumulate_in_gamehub && remaining > 0 {
-                storage::add_tracked_playtime(&mut persisted, game_id, remaining)
-                    .map(|m| m.tracked_playtime_seconds)
-                    .unwrap_or(
-                        sess.base_playtime_seconds
-                            .saturating_add(sess.session_added_seconds + remaining),
-                    )
+            if sess.is_external_session {
+                let final_ext = if remaining > 0 {
+                    storage::add_external_session_playtime(&mut persisted, game_id, remaining)
+                        .map(|m| m.external_session_seconds)
+                        .unwrap_or(
+                            sess.base_external_seconds
+                                .saturating_add(sess.session_added_seconds + remaining),
+                        )
+                } else {
+                    persisted
+                        .game_meta
+                        .get(game_id)
+                        .map(|m| m.external_session_seconds)
+                        .unwrap_or(
+                            sess.base_external_seconds
+                                .saturating_add(sess.session_added_seconds),
+                        )
+                };
+                (sess.native_playtime_seconds, final_ext)
             } else {
-                sess.base_playtime_seconds
-                    .saturating_add(sess.session_added_seconds + remaining)
+                let final_nat = if sess.accumulate_in_gamehub && remaining > 0 {
+                    storage::add_tracked_playtime(&mut persisted, game_id, remaining)
+                        .map(|m| m.tracked_playtime_seconds)
+                        .unwrap_or(
+                            sess.native_playtime_seconds
+                                .saturating_add(sess.session_added_seconds + remaining),
+                        )
+                } else {
+                    sess.native_playtime_seconds
+                        .saturating_add(sess.session_added_seconds + remaining)
+                };
+                (final_nat, sess.base_external_seconds)
             }
+        } else if sess.is_external_session {
+            (
+                sess.native_playtime_seconds,
+                sess.base_external_seconds
+                    .saturating_add(sess.session_added_seconds + remaining),
+            )
         } else {
-            sess.base_playtime_seconds
-                .saturating_add(sess.session_added_seconds + remaining)
+            (
+                sess.native_playtime_seconds
+                    .saturating_add(sess.session_added_seconds + remaining),
+                sess.base_external_seconds,
+            )
         }
     } else {
-        game.playtime_seconds
+        (game.native_playtime_seconds, game.external_playtime_seconds)
     };
+
+    let final_playtime = final_native.saturating_add(final_external);
 
     if let Ok(mut cached) = state.last_games.lock() {
         if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
             g.is_running = false;
+            g.is_external_session = false;
             g.session_started_at = None;
+            g.native_playtime_seconds = final_native;
+            g.external_playtime_seconds = final_external;
             g.playtime_seconds = final_playtime;
         }
     }
@@ -624,15 +857,20 @@ fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Resul
         PlaytimeUpdateEvent {
             game_id: game_id.to_string(),
             is_running: false,
+            is_external_session: false,
             session_started_at: None,
             playtime_seconds: final_playtime,
+            native_playtime_seconds: final_native,
+            external_playtime_seconds: final_external,
             play_count: game.play_count,
             last_played: Some(now_unix),
         },
     );
 
     refresh_tray_menu(app);
-    trigger_auto_save_backup(app, &state.persisted, &state.last_games, game_id);
+    if !is_external_sess {
+        trigger_auto_save_backup(app, &state.persisted, &state.last_games, game_id);
+    }
     term_result.map(|_| ())
 }
 
@@ -656,14 +894,16 @@ async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<Libra
         for g in &mut snap.games {
             if detected.contains_key(&g.id) && !g.is_running {
                 g.is_running = true;
+                g.is_external_session = false;
                 g.session_started_at = Some(now_unix);
-                running_map.insert(g.id.clone(), now_unix);
+                running_map.insert(g.id.clone(), (now_unix, false));
                 added.push((
                     g.id.clone(),
                     now_unix,
                     detected.get(&g.id).and_then(|v| v.first().copied()),
                     g.playtime_source == "gamehub" || g.is_manual,
-                    g.playtime_seconds,
+                    g.native_playtime_seconds,
+                    g.external_playtime_seconds,
                     g.play_count,
                 ));
             }
@@ -676,14 +916,16 @@ async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<Libra
     if !newly_detected.is_empty() {
         if let Ok(mut sessions) = state.active_sessions.lock() {
             let now_inst = Instant::now();
-            for (id, started_unix, pid, accum, base_pt, plays) in newly_detected {
+            for (id, started_unix, pid, accum, native_pt, ext_pt, plays) in newly_detected {
                 sessions.entry(id).or_insert(ActiveSession {
                     started_at_unix: started_unix,
                     last_flush: now_inst,
                     grace_until: None,
                     direct_pid: pid,
                     accumulate_in_gamehub: accum,
-                    base_playtime_seconds: base_pt,
+                    is_external_session: false,
+                    native_playtime_seconds: native_pt,
+                    base_external_seconds: ext_pt,
                     session_added_seconds: 0,
                     play_count: plays,
                 });
@@ -693,8 +935,9 @@ async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<Libra
 
     let canonical = running_start_map(&state.active_sessions);
     for g in &mut snapshot.games {
-        if let Some(&ts) = canonical.get(&g.id) {
+        if let Some(&(ts, is_ext)) = canonical.get(&g.id) {
             g.is_running = true;
+            g.is_external_session = is_ext;
             g.session_started_at = Some(ts);
         }
     }
@@ -768,6 +1011,15 @@ async fn compute_missing_sizes(
 #[tauri::command]
 fn launch_game(game_id: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
     launch_game_internal(&game_id, &app, &state)
+}
+
+#[tauri::command]
+fn start_external_session(
+    game_id: String,
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<(), String> {
+    start_external_session_internal(&game_id, &app, &state)
 }
 
 #[tauri::command]
@@ -891,21 +1143,35 @@ async fn check_wishlist_prices(state: State<'_, AppState>) -> Result<Vec<Wishlis
 #[tauri::command]
 fn set_game_playtime(
     game_id: String,
-    total_seconds: u64,
+    base_seconds: Option<u64>,
+    external_seconds: Option<u64>,
     state: State<AppState>,
-) -> Result<u64, String> {
+) -> Result<(u64, u64, u64), String> {
     let mut persisted = state
         .persisted
         .lock()
         .map_err(|_| "Erro ao acessar estado".to_string())?;
-    let saved = storage::set_manual_playtime(&mut persisted, &game_id, total_seconds)?;
+    let (saved_base, saved_ext) =
+        storage::set_manual_playtime(&mut persisted, &game_id, base_seconds, external_seconds)?;
+    let mut final_native = saved_base;
+    let mut final_total = saved_base.saturating_add(saved_ext);
     if let Ok(mut cached) = state.last_games.lock() {
         if let Some(g) = cached.iter_mut().find(|x| x.id == game_id) {
-            g.playtime_seconds = saved;
-            g.playtime_source = "gamehub".to_string();
+            if base_seconds.is_some() {
+                g.native_playtime_seconds = saved_base;
+                g.playtime_source = "gamehub".to_string();
+            }
+            final_native = g.native_playtime_seconds;
+            if external_seconds.is_some() {
+                g.external_playtime_seconds = saved_ext;
+            }
+            final_total = g
+                .native_playtime_seconds
+                .saturating_add(g.external_playtime_seconds);
+            g.playtime_seconds = final_total;
         }
     }
-    Ok(saved)
+    Ok((final_total, final_native, saved_ext))
 }
 
 #[tauri::command]
@@ -1522,7 +1788,14 @@ fn flush_all_active_sessions(state: &AppState) {
                     sess.started_at_unix,
                     total_session_secs,
                 );
-                if sess.accumulate_in_gamehub {
+                if sess.is_external_session {
+                    let rem = sess.last_flush.elapsed().as_secs();
+                    if rem > 0 {
+                        let _ =
+                            storage::add_external_session_playtime(&mut persisted, game_id, rem);
+                        sess.last_flush = Instant::now();
+                    }
+                } else if sess.accumulate_in_gamehub {
                     let rem = sess.last_flush.elapsed().as_secs();
                     if rem > 0 {
                         let _ = storage::add_tracked_playtime(&mut persisted, game_id, rem);
@@ -1701,6 +1974,7 @@ pub fn run() {
             get_library,
             compute_missing_sizes,
             launch_game,
+            start_external_session,
             stop_game,
             open_game_folder,
             open_store_page,

@@ -317,7 +317,7 @@
 
       <div class="drawer-running-banner hidden" id="drawer-running-banner">
         <span class="running-dot"></span>
-        <span>Em execução | Sessão atual: <strong id="drawer-session-timer">00:00:00</strong></span>
+        <span id="drawer-running-label">Em execução | Sessão atual: <strong id="drawer-session-timer">00:00:00</strong></span>
       </div>
 
       <div class="drawer-actions">
@@ -335,6 +335,11 @@
           <span data-ui-icon="externalLink"></span>
         </button>
       </div>
+
+      <button type="button" class="btn-external-session" id="btn-drawer-external-session" title="Contabilizar tempo jogando na web, console ou celular e somar ao total">
+        <span data-ui-icon="clock"></span>
+        <span id="btn-drawer-external-session-label">Iniciar contador para sessão externa</span>
+      </button>
 
       <!-- Status Selector (Backlog / Progresso) -->
       <div class="drawer-info-block">
@@ -376,6 +381,29 @@
         <div class="stat-box">
           <span class="stat-label">Tamanho</span>
           <span class="stat-value" id="drawer-stat-size">-</span>
+        </div>
+      </div>
+
+      <!-- Platform vs External Session Playtime Breakdown -->
+      <div class="playtime-breakdown hidden" id="drawer-playtime-breakdown">
+        <div class="playtime-breakdown-head">
+          <span class="info-label">Detalhamento do Tempo Jogado</span>
+        </div>
+        <div class="playtime-split-bar">
+          <div class="playtime-split-native" id="drawer-split-native" style="width: 50%"></div>
+          <div class="playtime-split-external" id="drawer-split-external" style="width: 50%"></div>
+        </div>
+        <div class="playtime-breakdown-rows">
+          <div class="playtime-breakdown-row">
+            <span class="playtime-dot native"></span>
+            <span id="drawer-native-time-label">Na plataforma</span>
+            <strong id="drawer-native-time-value">0 min</strong>
+          </div>
+          <div class="playtime-breakdown-row">
+            <span class="playtime-dot external"></span>
+            <span>Sessão externa (web / console / celular)</span>
+            <strong id="drawer-external-time-value">0 min</strong>
+          </div>
         </div>
       </div>
 
@@ -711,16 +739,44 @@
         <button class="modal-close" id="btn-playtime-close"><span data-ui-icon="close"></span></button>
       </div>
       <form id="playtime-form" class="modal-form">
-        <div class="playtime-inputs-grid">
-          <label class="field">
-            <span>Horas</span>
-            <input type="number" id="playtime-hours-input" min="0" max="99999" value="0" required />
-          </label>
-          <label class="field">
-            <span>Minutos</span>
-            <input type="number" id="playtime-minutes-input" min="0" max="59" value="0" required />
-          </label>
+        <div class="playtime-edit-section" id="playtime-base-section">
+          <div class="playtime-section-head">
+            <span class="info-label" id="playtime-base-heading">Tempo no PC / Plataforma</span>
+            <label class="playtime-override-check hidden" id="playtime-override-wrap">
+              <input type="checkbox" id="playtime-override-native" />
+              <span>Substituir tempo da loja</span>
+            </label>
+          </div>
+          <div class="playtime-inputs-grid">
+            <label class="field">
+              <span>Horas</span>
+              <input type="number" id="playtime-hours-input" min="0" max="99999" value="0" required />
+            </label>
+            <label class="field">
+              <span>Minutos</span>
+              <input type="number" id="playtime-minutes-input" min="0" max="59" value="0" required />
+            </label>
+          </div>
         </div>
+
+        <div class="settings-divider"></div>
+
+        <div class="playtime-edit-section">
+          <div class="playtime-section-head">
+            <span class="info-label">Tempo em Sessão Externa (Web / Console / Celular)</span>
+          </div>
+          <div class="playtime-inputs-grid">
+            <label class="field">
+              <span>Horas</span>
+              <input type="number" id="playtime-ext-hours-input" min="0" max="99999" value="0" required />
+            </label>
+            <label class="field">
+              <span>Minutos</span>
+              <input type="number" id="playtime-ext-minutes-input" min="0" max="59" value="0" required />
+            </label>
+          </div>
+        </div>
+
         <div class="modal-footer">
           <button type="button" class="btn-secondary" id="btn-playtime-cancel">Cancelar</button>
           <button type="submit" class="btn-primary">Salvar Tempo</button>
