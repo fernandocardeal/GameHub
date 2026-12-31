@@ -6,6 +6,7 @@ mod discord_rpc;
 mod launcher;
 mod media;
 mod models;
+mod net_cache;
 mod portable;
 mod saves;
 mod scanners;
@@ -27,6 +28,7 @@ use models::{
     WishlistItem,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -34,6 +36,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 const TRAY_ID: &str = "gamehub-main-tray";
+const WATCHER_DISK_CHECKPOINT_SECS: u64 = 120;
 
 #[derive(Debug, Clone)]
 pub struct ActiveSession {
@@ -51,9 +54,34 @@ pub struct ActiveSession {
 
 pub struct AppState {
     persisted: Arc<Mutex<PersistedData>>,
+    raw_scanned_games: Arc<Mutex<Vec<Game>>>,
     last_games: Arc<Mutex<Vec<Game>>>,
+    games_version: Arc<AtomicU64>,
     active_sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
     discord_rpc: Arc<Mutex<DiscordRpcClient>>,
+}
+
+/// Fast (<1 ms) in-memory library re-hydration from cached store scan + persisted user state.
+/// Strictly respects lock order (active_sessions -> persisted -> raw_scanned_games -> last_games).
+fn hydrate_from_cache(state: &AppState) -> Result<LibrarySnapshot, String> {
+    let running = running_start_map(&state.active_sessions);
+    let persisted_clone = state
+        .persisted
+        .lock()
+        .map_err(|_| "Erro interno ao acessar estado".to_string())?
+        .clone();
+    let raw_clone = state
+        .raw_scanned_games
+        .lock()
+        .map_err(|_| "Erro interno ao acessar cache de jogos".to_string())?
+        .clone();
+
+    let snapshot = scanners::hydrate_library(&raw_clone, &persisted_clone, &running, 0);
+    if let Ok(mut cached) = state.last_games.lock() {
+        *cached = snapshot.games.clone();
+    }
+    state.games_version.fetch_add(1, Ordering::Release);
+    Ok(snapshot)
 }
 
 fn running_start_map(
@@ -232,290 +260,316 @@ fn spawn_background_watcher(
     app: AppHandle,
     persisted_arc: Arc<Mutex<PersistedData>>,
     last_games_arc: Arc<Mutex<Vec<Game>>>,
+    games_version_arc: Arc<AtomicU64>,
     sessions_arc: Arc<Mutex<HashMap<String, ActiveSession>>>,
     discord_arc: Arc<Mutex<DiscordRpcClient>>,
 ) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(3));
+    std::thread::spawn(move || {
+        let mut cached_version: u64 = u64::MAX;
+        let mut cached_targets: Vec<tracker::WatchTarget> = Vec::new();
+        let mut pid_cache: HashMap<u32, (String, Option<String>)> = HashMap::new();
+        let mut last_discord_active_id: Option<String> = None;
 
-        let games_snapshot = match last_games_arc.lock() {
-            Ok(g) => g.clone(),
-            Err(_) => continue,
-        };
-        if games_snapshot.is_empty() {
-            continue;
-        }
+        loop {
+            std::thread::sleep(Duration::from_secs(3));
 
-        let procs = tracker::snapshot_running_processes();
-        let detected = tracker::match_running_games(&games_snapshot, &procs);
+            let current_ver = games_version_arc.load(Ordering::Acquire);
+            if current_ver != cached_version {
+                if let Ok(g) = last_games_arc.lock() {
+                    cached_targets = tracker::build_watch_targets(&g);
+                    cached_version = current_ver;
+                }
+            }
+            if cached_targets.is_empty() {
+                continue;
+            }
 
-        let now_inst = Instant::now();
-        let now_unix = storage::now_unix_secs();
-        let mut events_to_emit: Vec<PlaytimeUpdateEvent> = Vec::new();
-        let mut ended_ids: Vec<String> = Vec::new();
-        let mut updated_running_states: Vec<(String, bool, bool, Option<u64>, u64, u64, u64)> =
-            Vec::new();
-        let mut tray_needs_refresh = false;
+            let procs = tracker::snapshot_running_processes_cached(&mut pid_cache);
+            let detected = tracker::match_running_targets(&cached_targets, &procs);
 
-        if let Ok(mut sessions) = sessions_arc.lock() {
-            // 1. Detect games launched EXTERNALLY (outside GameHub) that match our library
-            for game_id in detected.keys() {
-                if !sessions.contains_key(game_id) {
-                    if let Some(game) = games_snapshot.iter().find(|g| &g.id == game_id) {
-                        let accumulate = game.playtime_source == "gamehub" || game.is_manual;
-                        let session = ActiveSession {
-                            started_at_unix: now_unix,
-                            last_flush: now_inst,
-                            grace_until: None,
-                            direct_pid: detected.get(game_id).and_then(|v| v.first().copied()),
-                            accumulate_in_gamehub: accumulate,
-                            is_external_session: false,
-                            native_playtime_seconds: game.native_playtime_seconds,
-                            base_external_seconds: game.external_playtime_seconds,
-                            session_added_seconds: 0,
-                            play_count: game.play_count,
-                        };
-                        sessions.insert(game_id.clone(), session);
+            let now_inst = Instant::now();
+            let now_unix = storage::now_unix_secs();
+            let mut events_to_emit: Vec<PlaytimeUpdateEvent> = Vec::new();
+            let mut ended_ids: Vec<String> = Vec::new();
+            let mut updated_running_states: Vec<(String, bool, bool, Option<u64>, u64, u64, u64)> =
+                Vec::new();
+            let mut tray_needs_refresh = false;
+            // Collect persistence deltas while holding active_sessions, then apply & save WITHOUT holding active_sessions!
+            let mut pending_ext_deltas: Vec<(String, u64)> = Vec::new();
+            let mut pending_tracked_deltas: Vec<(String, u64)> = Vec::new();
+            let mut pending_finished_sessions: Vec<(String, u64, u64)> = Vec::new();
+
+            if let Ok(mut sessions) = sessions_arc.lock() {
+                // 1. Detect games launched EXTERNALLY (outside GameHub) that match our library
+                let new_ids: Vec<String> = detected
+                    .keys()
+                    .filter(|gid| !sessions.contains_key(*gid))
+                    .cloned()
+                    .collect();
+
+                if !new_ids.is_empty() {
+                    if let Ok(games_guard) = last_games_arc.lock() {
+                        for game_id in new_ids {
+                            if let Some(game) = games_guard.iter().find(|g| g.id == game_id) {
+                                let accumulate =
+                                    game.playtime_source == "gamehub" || game.is_manual;
+                                let session = ActiveSession {
+                                    started_at_unix: now_unix,
+                                    last_flush: now_inst,
+                                    grace_until: None,
+                                    direct_pid: detected
+                                        .get(&game_id)
+                                        .and_then(|v| v.first().copied()),
+                                    accumulate_in_gamehub: accumulate,
+                                    is_external_session: false,
+                                    native_playtime_seconds: game.native_playtime_seconds,
+                                    base_external_seconds: game.external_playtime_seconds,
+                                    session_added_seconds: 0,
+                                    play_count: game.play_count,
+                                };
+                                sessions.insert(game_id.clone(), session);
+                                tray_needs_refresh = true;
+                                updated_running_states.push((
+                                    game_id.clone(),
+                                    true,
+                                    false,
+                                    Some(now_unix),
+                                    game.playtime_seconds,
+                                    game.native_playtime_seconds,
+                                    game.external_playtime_seconds,
+                                ));
+                                events_to_emit.push(PlaytimeUpdateEvent {
+                                    game_id,
+                                    is_running: true,
+                                    is_external_session: false,
+                                    session_started_at: Some(now_unix),
+                                    playtime_seconds: game.playtime_seconds,
+                                    native_playtime_seconds: game.native_playtime_seconds,
+                                    external_playtime_seconds: game.external_playtime_seconds,
+                                    play_count: game.play_count,
+                                    last_played: Some(now_unix),
+                                });
+                            }
+                        }
+                    }
+                }
+
+                // 2. Checkpoint running games (every 120s to protect OneDrive from thrashing) or finalize exited games
+                for (game_id, session) in sessions.iter_mut() {
+                    if session.is_external_session {
+                        let since_flush = session.last_flush.elapsed().as_secs();
+                        if since_flush >= WATCHER_DISK_CHECKPOINT_SECS {
+                            session.session_added_seconds =
+                                session.session_added_seconds.saturating_add(since_flush);
+                            session.last_flush = now_inst;
+                            pending_ext_deltas.push((game_id.clone(), since_flush));
+
+                            let new_ext = session
+                                .base_external_seconds
+                                .saturating_add(session.session_added_seconds);
+                            let new_total =
+                                session.native_playtime_seconds.saturating_add(new_ext);
+                            updated_running_states.push((
+                                game_id.clone(),
+                                true,
+                                true,
+                                Some(session.started_at_unix),
+                                new_total,
+                                session.native_playtime_seconds,
+                                new_ext,
+                            ));
+                            events_to_emit.push(PlaytimeUpdateEvent {
+                                game_id: game_id.clone(),
+                                is_running: true,
+                                is_external_session: true,
+                                session_started_at: Some(session.started_at_unix),
+                                playtime_seconds: new_total,
+                                native_playtime_seconds: session.native_playtime_seconds,
+                                external_playtime_seconds: new_ext,
+                                play_count: session.play_count,
+                                last_played: Some(now_unix),
+                            });
+                        }
+                        continue;
+                    }
+
+                    let is_detected = detected.contains_key(game_id);
+                    let in_grace = session
+                        .grace_until
+                        .map(|deadline| now_inst < deadline)
+                        .unwrap_or(false);
+
+                    if is_detected {
+                        session.grace_until = None;
+                        if let Some(pids) = detected.get(game_id) {
+                            if let Some(&first_pid) = pids.first() {
+                                session.direct_pid = Some(first_pid);
+                            }
+                        }
+
+                        let since_flush = session.last_flush.elapsed().as_secs();
+                        if since_flush >= WATCHER_DISK_CHECKPOINT_SECS {
+                            session.session_added_seconds =
+                                session.session_added_seconds.saturating_add(since_flush);
+                            session.last_flush = now_inst;
+
+                            if session.accumulate_in_gamehub {
+                                pending_tracked_deltas.push((game_id.clone(), since_flush));
+                            }
+
+                            let new_native = session
+                                .native_playtime_seconds
+                                .saturating_add(session.session_added_seconds);
+                            let new_total =
+                                new_native.saturating_add(session.base_external_seconds);
+                            updated_running_states.push((
+                                game_id.clone(),
+                                true,
+                                false,
+                                Some(session.started_at_unix),
+                                new_total,
+                                new_native,
+                                session.base_external_seconds,
+                            ));
+                            events_to_emit.push(PlaytimeUpdateEvent {
+                                game_id: game_id.clone(),
+                                is_running: true,
+                                is_external_session: false,
+                                session_started_at: Some(session.started_at_unix),
+                                playtime_seconds: new_total,
+                                native_playtime_seconds: new_native,
+                                external_playtime_seconds: session.base_external_seconds,
+                                play_count: session.play_count,
+                                last_played: Some(now_unix),
+                            });
+                        }
+                    } else if !in_grace {
+                        let remaining = session.last_flush.elapsed().as_secs();
+                        if remaining > 0 {
+                            session.session_added_seconds =
+                                session.session_added_seconds.saturating_add(remaining);
+                        }
+
+                        let total_session_secs = now_unix.saturating_sub(session.started_at_unix);
+                        pending_finished_sessions.push((
+                            game_id.clone(),
+                            session.started_at_unix,
+                            total_session_secs,
+                        ));
+                        if session.accumulate_in_gamehub && remaining > 0 {
+                            pending_tracked_deltas.push((game_id.clone(), remaining));
+                        }
+
+                        let final_native = session
+                            .native_playtime_seconds
+                            .saturating_add(session.session_added_seconds);
+                        let final_total =
+                            final_native.saturating_add(session.base_external_seconds);
                         tray_needs_refresh = true;
                         updated_running_states.push((
                             game_id.clone(),
-                            true,
                             false,
-                            Some(now_unix),
-                            game.playtime_seconds,
-                            game.native_playtime_seconds,
-                            game.external_playtime_seconds,
-                        ));
-                        events_to_emit.push(PlaytimeUpdateEvent {
-                            game_id: game_id.clone(),
-                            is_running: true,
-                            is_external_session: false,
-                            session_started_at: Some(now_unix),
-                            playtime_seconds: game.playtime_seconds,
-                            native_playtime_seconds: game.native_playtime_seconds,
-                            external_playtime_seconds: game.external_playtime_seconds,
-                            play_count: game.play_count,
-                            last_played: Some(now_unix),
-                        });
-                    }
-                }
-            }
-
-            // 2. Update existing sessions: checkpoint running games (including manual external sessions!) or finalize exited games
-            for (game_id, session) in sessions.iter_mut() {
-                if session.is_external_session {
-                    // External sessions (web/console/mobile) stay active until user clicks Stop!
-                    let since_flush = session.last_flush.elapsed().as_secs();
-                    if since_flush >= 30 {
-                        session.session_added_seconds =
-                            session.session_added_seconds.saturating_add(since_flush);
-                        session.last_flush = now_inst;
-
-                        let new_ext = if let Ok(mut persisted) = persisted_arc.lock() {
-                            storage::add_external_session_playtime(
-                                &mut persisted,
-                                game_id,
-                                since_flush,
-                            )
-                            .map(|m| m.external_session_seconds)
-                            .unwrap_or(
-                                session
-                                    .base_external_seconds
-                                    .saturating_add(session.session_added_seconds),
-                            )
-                        } else {
-                            session
-                                .base_external_seconds
-                                .saturating_add(session.session_added_seconds)
-                        };
-
-                        let new_total = session.native_playtime_seconds.saturating_add(new_ext);
-                        updated_running_states.push((
-                            game_id.clone(),
-                            true,
-                            true,
-                            Some(session.started_at_unix),
-                            new_total,
-                            session.native_playtime_seconds,
-                            new_ext,
-                        ));
-                        events_to_emit.push(PlaytimeUpdateEvent {
-                            game_id: game_id.clone(),
-                            is_running: true,
-                            is_external_session: true,
-                            session_started_at: Some(session.started_at_unix),
-                            playtime_seconds: new_total,
-                            native_playtime_seconds: session.native_playtime_seconds,
-                            external_playtime_seconds: new_ext,
-                            play_count: session.play_count,
-                            last_played: Some(now_unix),
-                        });
-                    }
-                    continue;
-                }
-
-                let is_detected = detected.contains_key(game_id);
-                let in_grace = session
-                    .grace_until
-                    .map(|deadline| now_inst < deadline)
-                    .unwrap_or(false);
-
-                if is_detected {
-                    session.grace_until = None;
-                    if let Some(pids) = detected.get(game_id) {
-                        if let Some(&first_pid) = pids.first() {
-                            session.direct_pid = Some(first_pid);
-                        }
-                    }
-
-                    let since_flush = session.last_flush.elapsed().as_secs();
-                    if since_flush >= 30 {
-                        session.session_added_seconds =
-                            session.session_added_seconds.saturating_add(since_flush);
-                        session.last_flush = now_inst;
-
-                        let new_native = if session.accumulate_in_gamehub {
-                            if let Ok(mut persisted) = persisted_arc.lock() {
-                                storage::add_tracked_playtime(&mut persisted, game_id, since_flush)
-                                    .map(|m| m.tracked_playtime_seconds)
-                                    .unwrap_or(
-                                        session
-                                            .native_playtime_seconds
-                                            .saturating_add(session.session_added_seconds),
-                                    )
-                            } else {
-                                session
-                                    .native_playtime_seconds
-                                    .saturating_add(session.session_added_seconds)
-                            }
-                        } else {
-                            session
-                                .native_playtime_seconds
-                                .saturating_add(session.session_added_seconds)
-                        };
-
-                        let new_total = new_native.saturating_add(session.base_external_seconds);
-                        updated_running_states.push((
-                            game_id.clone(),
-                            true,
                             false,
-                            Some(session.started_at_unix),
-                            new_total,
-                            new_native,
+                            None,
+                            final_total,
+                            final_native,
                             session.base_external_seconds,
                         ));
                         events_to_emit.push(PlaytimeUpdateEvent {
                             game_id: game_id.clone(),
-                            is_running: true,
+                            is_running: false,
                             is_external_session: false,
-                            session_started_at: Some(session.started_at_unix),
-                            playtime_seconds: new_total,
-                            native_playtime_seconds: new_native,
+                            session_started_at: None,
+                            playtime_seconds: final_total,
+                            native_playtime_seconds: final_native,
                             external_playtime_seconds: session.base_external_seconds,
                             play_count: session.play_count,
                             last_played: Some(now_unix),
                         });
+                        ended_ids.push(game_id.clone());
                     }
-                } else if !in_grace {
-                    let remaining = session.last_flush.elapsed().as_secs();
-                    if remaining > 0 {
-                        session.session_added_seconds =
-                            session.session_added_seconds.saturating_add(remaining);
+                }
+
+                for id in &ended_ids {
+                    sessions.remove(id);
+                }
+            }
+
+            // Persist all playtime/session updates in a SINGLE atomic write outside active_sessions lock!
+            let has_persist_work = !pending_ext_deltas.is_empty()
+                || !pending_tracked_deltas.is_empty()
+                || !pending_finished_sessions.is_empty();
+            if has_persist_work {
+                let snapshot_to_write = if let Ok(mut persisted) = persisted_arc.lock() {
+                    for (gid, delta) in pending_ext_deltas {
+                        storage::add_external_session_playtime_no_save(&mut persisted, &gid, delta);
                     }
+                    for (gid, delta) in pending_tracked_deltas {
+                        storage::add_tracked_playtime_no_save(&mut persisted, &gid, delta);
+                    }
+                    for (gid, started, dur) in pending_finished_sessions {
+                        storage::record_play_session_no_save(&mut persisted, &gid, started, dur);
+                    }
+                    Some(persisted.clone())
+                } else {
+                    None
+                };
+                if let Some(data) = snapshot_to_write {
+                    let _ = storage::save_state(&data);
+                }
+            }
 
-                    let total_session_secs =
-                        now_unix.saturating_sub(session.started_at_unix);
-
-                    let final_native = if let Ok(mut persisted) = persisted_arc.lock() {
-                        let _ = storage::record_play_session(
-                            &mut persisted,
-                            game_id,
-                            session.started_at_unix,
-                            total_session_secs,
-                        );
-                        if session.accumulate_in_gamehub && remaining > 0 {
-                            storage::add_tracked_playtime(&mut persisted, game_id, remaining)
-                                .map(|m| m.tracked_playtime_seconds)
-                                .unwrap_or(
-                                    session
-                                        .native_playtime_seconds
-                                        .saturating_add(session.session_added_seconds),
-                                )
-                        } else {
-                            session
-                                .native_playtime_seconds
-                                .saturating_add(session.session_added_seconds)
+            if !updated_running_states.is_empty() {
+                if let Ok(mut cached) = last_games_arc.lock() {
+                    for (id, running, is_ext, started_at, total_pt, native_pt, ext_pt) in
+                        updated_running_states
+                    {
+                        if let Some(g) = cached.iter_mut().find(|x| x.id == id) {
+                            g.is_running = running;
+                            g.is_external_session = is_ext;
+                            g.session_started_at = started_at;
+                            g.playtime_seconds = total_pt;
+                            g.native_playtime_seconds = native_pt;
+                            g.external_playtime_seconds = ext_pt;
                         }
-                    } else {
-                        session
-                            .native_playtime_seconds
-                            .saturating_add(session.session_added_seconds)
-                    };
-
-                    let final_total = final_native.saturating_add(session.base_external_seconds);
-                    tray_needs_refresh = true;
-                    updated_running_states.push((
-                        game_id.clone(),
-                        false,
-                        false,
-                        None,
-                        final_total,
-                        final_native,
-                        session.base_external_seconds,
-                    ));
-                    events_to_emit.push(PlaytimeUpdateEvent {
-                        game_id: game_id.clone(),
-                        is_running: false,
-                        is_external_session: false,
-                        session_started_at: None,
-                        playtime_seconds: final_total,
-                        native_playtime_seconds: final_native,
-                        external_playtime_seconds: session.base_external_seconds,
-                        play_count: session.play_count,
-                        last_played: Some(now_unix),
-                    });
-                    ended_ids.push(game_id.clone());
-                }
-            }
-
-            for id in &ended_ids {
-                sessions.remove(id);
-            }
-        }
-
-        if !updated_running_states.is_empty() {
-            if let Ok(mut cached) = last_games_arc.lock() {
-                for (id, running, is_ext, started_at, total_pt, native_pt, ext_pt) in
-                    updated_running_states
-                {
-                    if let Some(g) = cached.iter_mut().find(|x| x.id == id) {
-                        g.is_running = running;
-                        g.is_external_session = is_ext;
-                        g.session_started_at = started_at;
-                        g.playtime_seconds = total_pt;
-                        g.native_playtime_seconds = native_pt;
-                        g.external_playtime_seconds = ext_pt;
                     }
                 }
             }
-        }
 
-        for ev in events_to_emit {
-            let _ = app.emit("playtime-changed", ev);
-        }
+            for ev in events_to_emit {
+                let _ = app.emit("playtime-changed", ev);
+            }
 
-        // Auto-backup saves to OneDrive/DataDir whenever a tracked game session ends!
-        if !ended_ids.is_empty() {
-            for game_id in &ended_ids {
-                trigger_auto_save_backup(&app, &persisted_arc, &last_games_arc, game_id);
+            // Dispatch auto-backup saves on a detached thread so ZIP compression never stalls the watcher!
+            if !ended_ids.is_empty() {
+                let app_b = app.clone();
+                let pers_b = Arc::clone(&persisted_arc);
+                let games_b = Arc::clone(&last_games_arc);
+                std::thread::spawn(move || {
+                    for game_id in &ended_ids {
+                        trigger_auto_save_backup(&app_b, &pers_b, &games_b, game_id);
+                    }
+                });
+            }
+
+            if tray_needs_refresh {
+                refresh_tray_menu(&app);
+            }
+
+            // Only sync Discord RPC when enabled or active game changed
+            let current_active_id = last_games_arc
+                .lock()
+                .ok()
+                .and_then(|g| g.iter().find(|x| x.is_running).map(|x| x.id.clone()));
+            let rpc_enabled = persisted_arc
+                .lock()
+                .map(|p| p.settings.discord_rpc_enabled)
+                .unwrap_or(false);
+            if rpc_enabled || current_active_id != last_discord_active_id {
+                last_discord_active_id = current_active_id;
+                sync_discord_now(&persisted_arc, &last_games_arc, &discord_arc);
             }
         }
-
-        if tray_needs_refresh {
-            refresh_tray_menu(&app);
-        }
-
-        sync_discord_now(&persisted_arc, &last_games_arc, &discord_arc);
     });
 }
 
@@ -869,13 +923,20 @@ fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Resul
 
     refresh_tray_menu(app);
     if !is_external_sess {
-        trigger_auto_save_backup(app, &state.persisted, &state.last_games, game_id);
+        let app_b = app.clone();
+        let pers_b = Arc::clone(&state.persisted);
+        let games_b = Arc::clone(&state.last_games);
+        let gid_b = game_id.to_string();
+        std::thread::spawn(move || {
+            trigger_auto_save_backup(&app_b, &pers_b, &games_b, &gid_b);
+        });
     }
     term_result.map(|_| ())
 }
 
 #[tauri::command]
 async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<LibrarySnapshot, String> {
+    let mut running_map = running_start_map(&state.active_sessions);
     let persisted_clone = {
         let persisted = state
             .persisted
@@ -883,10 +944,16 @@ async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<Libra
             .map_err(|_| "Erro interno ao acessar estado".to_string())?;
         persisted.clone()
     };
-    let mut running_map = running_start_map(&state.active_sessions);
 
-    let (mut snapshot, newly_detected) = tauri::async_runtime::spawn_blocking(move || {
-        let mut snap = scanners::build_library(&persisted_clone, &running_map);
+    let (raw_games, mut snapshot, newly_detected) = tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
+        let raw = scanners::scan_installed_stores();
+        let mut snap = scanners::hydrate_library(
+            &raw,
+            &persisted_clone,
+            &running_map,
+            started.elapsed().as_millis() as u64,
+        );
         let procs = tracker::snapshot_running_processes();
         let detected = tracker::match_running_games(&snap.games, &procs);
         let now_unix = storage::now_unix_secs();
@@ -908,7 +975,7 @@ async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<Libra
                 ));
             }
         }
-        (snap, added)
+        (raw, snap, added)
     })
     .await
     .map_err(|e| format!("Falha ao escanear biblioteca: {}", e))?;
@@ -942,9 +1009,13 @@ async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<Libra
         }
     }
 
+    if let Ok(mut raw_cache) = state.raw_scanned_games.lock() {
+        *raw_cache = raw_games;
+    }
     if let Ok(mut cached) = state.last_games.lock() {
         *cached = snapshot.games.clone();
     }
+    state.games_version.fetch_add(1, Ordering::Release);
 
     refresh_tray_menu(&app);
     Ok(snapshot)
@@ -1181,17 +1252,14 @@ fn set_game_save_config(
     auto_backup: bool,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::set_game_save_config(&mut persisted, &game_id, save_dir, auto_backup)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::set_game_save_config(&mut persisted, &game_id, save_dir, auto_backup)?;
     }
-    Ok(snapshot)
+    hydrate_from_cache(&state)
 }
 
 #[tauri::command]
@@ -1306,17 +1374,14 @@ fn toggle_hidden(
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::toggle_hidden(&mut persisted, &game_id)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::toggle_hidden(&mut persisted, &game_id)?;
     }
-    drop(persisted);
+    let snapshot = hydrate_from_cache(&state)?;
     refresh_tray_menu(&app);
     Ok(snapshot)
 }
@@ -1346,17 +1411,14 @@ fn set_game_tags(
     tags: Vec<String>,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::set_game_tags(&mut persisted, &game_id, tags)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::set_game_tags(&mut persisted, &game_id, tags)?;
     }
-    Ok(snapshot)
+    hydrate_from_cache(&state)
 }
 
 #[tauri::command]
@@ -1370,17 +1432,14 @@ fn create_collection(name: String, state: State<AppState>) -> Result<Vec<String>
 
 #[tauri::command]
 fn delete_collection(name: String, state: State<AppState>) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::delete_collection(&mut persisted, &name)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::delete_collection(&mut persisted, &name)?;
     }
-    Ok(snapshot)
+    hydrate_from_cache(&state)
 }
 
 #[tauri::command]
@@ -1389,17 +1448,14 @@ fn save_custom_game(
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::upsert_custom_game(&mut persisted, input)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::upsert_custom_game(&mut persisted, input)?;
     }
-    drop(persisted);
+    let snapshot = hydrate_from_cache(&state)?;
     refresh_tray_menu(&app);
     Ok(snapshot)
 }
@@ -1409,17 +1465,14 @@ fn save_game_override(
     input: GameOverrideInput,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::save_game_override(&mut persisted, input)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::save_game_override(&mut persisted, input)?;
     }
-    Ok(snapshot)
+    hydrate_from_cache(&state)
 }
 
 #[tauri::command]
@@ -1428,17 +1481,14 @@ fn delete_custom_game(
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::delete_custom_game(&mut persisted, &game_id)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::delete_custom_game(&mut persisted, &game_id)?;
     }
-    drop(persisted);
+    let snapshot = hydrate_from_cache(&state)?;
     refresh_tray_menu(&app);
     Ok(snapshot)
 }
@@ -1449,17 +1499,14 @@ fn set_game_cover(
     cover_path: Option<String>,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::set_custom_cover(&mut persisted, &game_id, cover_path)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::set_custom_cover(&mut persisted, &game_id, cover_path)?;
     }
-    Ok(snapshot)
+    hydrate_from_cache(&state)
 }
 
 #[tauri::command]
@@ -1591,19 +1638,22 @@ fn import_portable_games(
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    for item in items {
-        let _ = storage::upsert_custom_game(&mut persisted, item);
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        let mut added_any = false;
+        for item in items {
+            if storage::upsert_custom_game_no_save(&mut persisted, item).is_ok() {
+                added_any = true;
+            }
+        }
+        if added_any {
+            storage::save_state(&persisted)?;
+        }
     }
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
-    }
-    drop(persisted);
+    let snapshot = hydrate_from_cache(&state)?;
     refresh_tray_menu(&app);
     Ok(snapshot)
 }
@@ -1641,17 +1691,14 @@ fn set_storage_mode(
     mode: String,
     state: State<AppState>,
 ) -> Result<LibrarySnapshot, String> {
-    let mut persisted = state
-        .persisted
-        .lock()
-        .map_err(|_| "Erro ao acessar estado".to_string())?;
-    storage::switch_storage_mode(&mut persisted, &mode)?;
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = scanners::build_library(&persisted, &running);
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
+    {
+        let mut persisted = state
+            .persisted
+            .lock()
+            .map_err(|_| "Erro ao acessar estado".to_string())?;
+        storage::switch_storage_mode(&mut persisted, &mode)?;
     }
-    Ok(snapshot)
+    hydrate_from_cache(&state)
 }
 
 #[tauri::command]
@@ -1716,19 +1763,14 @@ async fn import_backup_zip(
             .await
             .map_err(|e| format!("Erro ao restaurar backup: {}", e))??;
 
-    let running = running_start_map(&state.active_sessions);
-    let snapshot = {
+    {
         let mut persisted = state
             .persisted
             .lock()
             .map_err(|_| "Erro ao acessar estado".to_string())?;
         *persisted = restored;
-        scanners::build_library(&persisted, &running)
-    };
-
-    if let Ok(mut cached) = state.last_games.lock() {
-        *cached = snapshot.games.clone();
     }
+    let snapshot = hydrate_from_cache(&state)?;
 
     refresh_tray_menu(&app);
     Ok(Some((snapshot, summary)))
@@ -1778,31 +1820,33 @@ async fn test_discord_rpc(
 
 fn flush_all_active_sessions(state: &AppState) {
     let now_unix = storage::now_unix_secs();
+    let mut deltas: Vec<(String, u64, u64, bool, bool, u64)> = Vec::new();
     if let Ok(mut sessions) = state.active_sessions.lock() {
+        for (game_id, sess) in sessions.iter_mut() {
+            let total_session_secs = now_unix.saturating_sub(sess.started_at_unix);
+            let rem = sess.last_flush.elapsed().as_secs();
+            sess.last_flush = Instant::now();
+            deltas.push((
+                game_id.clone(),
+                sess.started_at_unix,
+                total_session_secs,
+                sess.is_external_session,
+                sess.accumulate_in_gamehub,
+                rem,
+            ));
+        }
+    }
+    if !deltas.is_empty() {
         if let Ok(mut persisted) = state.persisted.lock() {
-            for (game_id, sess) in sessions.iter_mut() {
-                let total_session_secs = now_unix.saturating_sub(sess.started_at_unix);
-                let _ = storage::record_play_session(
-                    &mut persisted,
-                    game_id,
-                    sess.started_at_unix,
-                    total_session_secs,
-                );
-                if sess.is_external_session {
-                    let rem = sess.last_flush.elapsed().as_secs();
-                    if rem > 0 {
-                        let _ =
-                            storage::add_external_session_playtime(&mut persisted, game_id, rem);
-                        sess.last_flush = Instant::now();
-                    }
-                } else if sess.accumulate_in_gamehub {
-                    let rem = sess.last_flush.elapsed().as_secs();
-                    if rem > 0 {
-                        let _ = storage::add_tracked_playtime(&mut persisted, game_id, rem);
-                        sess.last_flush = Instant::now();
-                    }
+            for (game_id, started, dur, is_ext, accum, rem) in deltas {
+                storage::record_play_session_no_save(&mut persisted, &game_id, started, dur);
+                if is_ext && rem > 0 {
+                    storage::add_external_session_playtime_no_save(&mut persisted, &game_id, rem);
+                } else if accum && rem > 0 {
+                    storage::add_tracked_playtime_no_save(&mut persisted, &game_id, rem);
                 }
             }
+            let _ = storage::save_state(&persisted);
         }
     }
     if let Ok(mut rpc) = state.discord_rpc.lock() {
@@ -1861,22 +1905,26 @@ pub fn run() {
     }
 
     let start_hidden = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
-    let initial_games = scanners::build_library(&persisted, &HashMap::new()).games;
 
     let persisted_arc = Arc::new(Mutex::new(persisted));
-    let last_games_arc = Arc::new(Mutex::new(initial_games.clone()));
+    let raw_scanned_arc = Arc::new(Mutex::new(Vec::new()));
+    let last_games_arc = Arc::new(Mutex::new(Vec::new()));
+    let games_version_arc = Arc::new(AtomicU64::new(0));
     let active_sessions_arc = Arc::new(Mutex::new(HashMap::new()));
     let discord_arc = Arc::new(Mutex::new(DiscordRpcClient::new()));
 
     let watcher_persisted = Arc::clone(&persisted_arc);
     let watcher_games = Arc::clone(&last_games_arc);
+    let watcher_version = Arc::clone(&games_version_arc);
     let watcher_sessions = Arc::clone(&active_sessions_arc);
     let watcher_discord = Arc::clone(&discord_arc);
 
     tauri::Builder::default()
         .manage(AppState {
             persisted: persisted_arc,
+            raw_scanned_games: raw_scanned_arc,
             last_games: last_games_arc,
+            games_version: games_version_arc,
             active_sessions: active_sessions_arc,
             discord_rpc: discord_arc,
         })
@@ -1902,12 +1950,13 @@ pub fn run() {
                 app.handle().clone(),
                 watcher_persisted,
                 watcher_games,
+                watcher_version,
                 watcher_sessions,
                 watcher_discord,
             );
 
-            // Dynamic Windows System Tray with Quick-Launch for recent games!
-            let menu = build_tray_menu(app.handle(), &initial_games)?;
+            // Dynamic Windows System Tray (populated immediately once get_library finishes async scan)
+            let menu = build_tray_menu(app.handle(), &[])?;
 
             let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&menu)

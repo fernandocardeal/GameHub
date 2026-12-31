@@ -1,4 +1,4 @@
-// Tauri v2 Global Bridge (withGlobalTauri: true — zero Node/bundler required)
+// Tauri v2 Global Bridge + Bounded LRU Blob Cover Cache (zero heap bloat, deduplicated IPC)
 
 function getInvoke() {
   const fn = window.__TAURI__?.core?.invoke;
@@ -8,7 +8,72 @@ function getInvoke() {
   return fn;
 }
 
-const coverCache = new Map();
+class BoundedCoverCache {
+  constructor(maxEntries = 120) {
+    this.maxEntries = maxEntries;
+    this.map = new Map();
+    this.inFlight = new Map();
+  }
+
+  get(key) {
+    if (!this.map.has(key)) return undefined;
+    const val = this.map.get(key);
+    this.map.delete(key);
+    this.map.set(key, val);
+    return val;
+  }
+
+  set(key, objectUrl) {
+    if (this.map.has(key)) {
+      const prev = this.map.get(key);
+      if (prev && prev !== objectUrl && prev.startsWith("blob:")) {
+        URL.revokeObjectURL(prev);
+      }
+      this.map.delete(key);
+    }
+    this.map.set(key, objectUrl);
+    while (this.map.size > this.maxEntries) {
+      const oldestKey = this.map.keys().next().value;
+      const oldestUrl = this.map.get(oldestKey);
+      this.map.delete(oldestKey);
+      if (oldestUrl && oldestUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(oldestUrl);
+      }
+    }
+  }
+
+  delete(key) {
+    if (!key) return;
+    const prev = this.map.get(key);
+    if (prev && prev.startsWith("blob:")) {
+      URL.revokeObjectURL(prev);
+    }
+    this.map.delete(key);
+    this.inFlight.delete(key);
+  }
+
+  clear() {
+    for (const url of this.map.values()) {
+      if (url && url.startsWith("blob:")) {
+        URL.revokeObjectURL(url);
+      }
+    }
+    this.map.clear();
+    this.inFlight.clear();
+  }
+}
+
+const coverCache = new BoundedCoverCache(120);
+
+async function dataUriToBlobUrl(dataUri) {
+  try {
+    const resp = await fetch(dataUri);
+    const blob = await resp.blob();
+    return URL.createObjectURL(blob);
+  } catch {
+    return dataUri;
+  }
+}
 
 export const api = {
   getLibrary: () => getInvoke()("get_library"),
@@ -148,7 +213,7 @@ export const api = {
   },
 
   invalidateCoverCache(path) {
-    if (path) coverCache.delete(path);
+    coverCache.delete(path);
   },
 
   clearCoverCache() {
@@ -157,14 +222,29 @@ export const api = {
 
   async loadCoverImage(path) {
     if (!path) return null;
-    if (coverCache.has(path)) return coverCache.get(path);
-    try {
-      const dataUri = await getInvoke()("load_cover_image", { path });
-      coverCache.set(path, dataUri);
-      return dataUri;
-    } catch {
-      coverCache.set(path, null);
-      return null;
+    const cached = coverCache.get(path);
+    if (cached) return cached;
+
+    if (coverCache.inFlight.has(path)) {
+      return coverCache.inFlight.get(path);
     }
+
+    const promise = (async () => {
+      try {
+        const dataUri = await getInvoke()("load_cover_image", { path });
+        if (!dataUri) return null;
+        const blobUrl = await dataUriToBlobUrl(dataUri);
+        coverCache.set(path, blobUrl);
+        return blobUrl;
+      } catch {
+        // Never cache transient failure permanently so retries succeed
+        return null;
+      } finally {
+        coverCache.inFlight.delete(path);
+      }
+    })();
+
+    coverCache.inFlight.set(path, promise);
+    return promise;
   },
 };

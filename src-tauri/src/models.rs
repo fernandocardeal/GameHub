@@ -452,7 +452,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: "obsidian".to_string(),
+            theme: "atelier-paper".to_string(),
             view_mode: "grid".to_string(),
             grid_columns: "auto".to_string(),
             card_size: "medium".to_string(),
@@ -470,6 +470,8 @@ impl Default for AppSettings {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PersistedData {
+    #[serde(default)]
+    pub ui_rev: u32,
     #[serde(default)]
     pub settings: AppSettings,
     #[serde(default)]

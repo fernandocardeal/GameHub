@@ -1,16 +1,35 @@
 use crate::models::{FreebieOffer, StoreOffer, StoreSearchResponse, WishlistItem};
+use crate::net_cache::TtlCache;
 use crate::storage;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::io::Write;
 use std::os::windows::process::CommandExt;
-use std::process::Command;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use winreg::enums::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
 use winreg::RegKey;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+static LAUNCHERS_CACHE: OnceLock<InstalledLaunchers> = OnceLock::new();
+static SEARCH_CACHE: OnceLock<TtlCache<StoreSearchResponse>> = OnceLock::new();
+static FREEBIES_CACHE: OnceLock<TtlCache<Vec<FreebieOffer>>> = OnceLock::new();
+static STEAM_SALE_END_CACHE: OnceLock<TtlCache<Option<String>>> = OnceLock::new();
+
+fn search_cache() -> &'static TtlCache<StoreSearchResponse> {
+    SEARCH_CACHE.get_or_init(|| TtlCache::new(Duration::from_secs(480), 48))
+}
+
+fn freebies_cache() -> &'static TtlCache<Vec<FreebieOffer>> {
+    FREEBIES_CACHE.get_or_init(|| TtlCache::new(Duration::from_secs(900), 4))
+}
+
+fn steam_sale_end_cache() -> &'static TtlCache<Option<String>> {
+    STEAM_SALE_END_CACHE.get_or_init(|| TtlCache::new(Duration::from_secs(1800), 120))
+}
 
 #[derive(Debug, Clone, Default)]
 struct InstalledLaunchers {
@@ -25,20 +44,25 @@ fn has_protocol_handler(scheme: &str) -> bool {
 }
 
 fn detect_installed_launchers() -> InstalledLaunchers {
-    let steam = has_protocol_handler("steam")
-        || RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey("Software\\Valve\\Steam")
-            .is_ok();
-    let epic = has_protocol_handler("com.epicgames.launcher");
-    let gog = has_protocol_handler("goggalaxy");
-    let xbox = has_protocol_handler("ms-windows-store") || has_protocol_handler("msxbox");
+    LAUNCHERS_CACHE
+        .get_or_init(|| {
+            let steam = has_protocol_handler("steam")
+                || RegKey::predef(HKEY_CURRENT_USER)
+                    .open_subkey("Software\\Valve\\Steam")
+                    .is_ok();
+            let epic = has_protocol_handler("com.epicgames.launcher");
+            let gog = has_protocol_handler("goggalaxy");
+            let xbox =
+                has_protocol_handler("ms-windows-store") || has_protocol_handler("msxbox");
 
-    InstalledLaunchers {
-        steam,
-        epic,
-        gog,
-        xbox,
-    }
+            InstalledLaunchers {
+                steam,
+                epic,
+                gog,
+                xbox,
+            }
+        })
+        .clone()
 }
 
 pub fn search_all_stores(query: &str) -> StoreSearchResponse {
@@ -61,6 +85,14 @@ pub fn search_all_stores(query: &str) -> StoreSearchResponse {
             stores_checked,
             duration_ms: 0,
         };
+    }
+
+    let cache_key = normalize_search_text(trimmed);
+    if !cache_key.is_empty() {
+        if let Some(mut cached) = search_cache().get(&cache_key) {
+            cached.duration_ms = started.elapsed().as_millis() as u64;
+            return cached;
+        }
     }
 
     let installed = detect_installed_launchers();
@@ -150,13 +182,17 @@ pub fn search_all_stores(query: &str) -> StoreSearchResponse {
         .cloned()
         .collect();
 
-    StoreSearchResponse {
+    let resp = StoreSearchResponse {
         query: trimmed.to_string(),
         offers,
         stores_found,
         stores_checked,
         duration_ms: started.elapsed().as_millis() as u64,
+    };
+    if !cache_key.is_empty() && !resp.offers.is_empty() {
+        search_cache().insert(cache_key, resp.clone());
     }
+    resp
 }
 
 // ============================================================
@@ -267,6 +303,11 @@ fn search_steam(query: &str, launcher_installed: bool) -> Vec<StoreOffer> {
 }
 
 fn fetch_steam_sale_end(app_id: u64) -> Option<String> {
+    let key = app_id.to_string();
+    if let Some(cached) = steam_sale_end_cache().get(&key) {
+        return cached;
+    }
+
     let url = format!(
         "https://store.steampowered.com/app/{}/?cc=br&l=brazilian",
         app_id
@@ -290,24 +331,27 @@ fn fetch_steam_sale_end(app_id: u64) -> Option<String> {
     }
     let html = String::from_utf8_lossy(&output.stdout);
     let marker = "game_purchase_discount_countdown";
-    let idx = html.find(marker)?;
-    let slice = &html[idx..];
-    let gt = slice.find('>')?;
-    let after = &slice[gt + 1..];
-    let lt = after.find('<')?;
-    let raw = decode_html_entities(&after[..lt]).trim().to_string();
-    if raw.is_empty() {
-        return None;
-    }
-    // Strip noisy "PROMOÇÃO ESPECIAL! " prefix to keep badge crisp
-    let cleaned = raw
-        .trim_start_matches("PROMOÇÃO ESPECIAL!")
-        .trim_start_matches("OFERTA DO DIA!")
-        .trim_start_matches("OFERTA DE FIM DE SEMANA!")
-        .trim_start_matches("PROMOÇÃO DA SEMANA!")
-        .trim()
-        .to_string();
-    Some(if cleaned.is_empty() { raw } else { cleaned })
+    let result = (|| {
+        let idx = html.find(marker)?;
+        let slice = &html[idx..];
+        let gt = slice.find('>')?;
+        let after = &slice[gt + 1..];
+        let lt = after.find('<')?;
+        let raw = decode_html_entities(&after[..lt]).trim().to_string();
+        if raw.is_empty() {
+            return None;
+        }
+        let cleaned = raw
+            .trim_start_matches("PROMOÇÃO ESPECIAL!")
+            .trim_start_matches("OFERTA DO DIA!")
+            .trim_start_matches("OFERTA DE FIM DE SEMANA!")
+            .trim_start_matches("PROMOÇÃO DA SEMANA!")
+            .trim()
+            .to_string();
+        Some(if cleaned.is_empty() { raw } else { cleaned })
+    })();
+    steam_sale_end_cache().insert(key, result.clone());
+    result
 }
 
 // ============================================================
@@ -1029,15 +1073,7 @@ fn post_json(
     extra_headers: &[(&str, &str)],
     max_secs: u32,
 ) -> Option<Value> {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = std::env::temp_dir().join(format!("gh_req_{}_{}.json", std::process::id(), ts));
-    fs::write(&tmp, body.as_bytes()).ok()?;
-
     let timeout = max_secs.to_string();
-    let data_arg = format!("@{}", tmp.to_string_lossy());
     let mut cmd = Command::new("curl.exe");
     cmd.args([
         "-sSL",
@@ -1052,12 +1088,17 @@ fn post_json(
     for (k, v) in extra_headers {
         cmd.arg("-H").arg(format!("{}: {}", k, v));
     }
-    cmd.args(["--data-binary", &data_arg, url]);
+    cmd.args(["--data-binary", "@-", url]);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
 
-    let output = cmd.creation_flags(CREATE_NO_WINDOW).output();
-    let _ = fs::remove_file(&tmp);
-
-    let out = output.ok()?;
+    let mut child = cmd.spawn().ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(body.as_bytes());
+    }
+    let out = child.wait_with_output().ok()?;
     if !out.status.success() || out.stdout.is_empty() {
         return None;
     }
@@ -1314,6 +1355,10 @@ fn url_encode(input: &str) -> String {
 // ============================================================
 
 pub fn fetch_free_games() -> Vec<FreebieOffer> {
+    if let Some(cached) = freebies_cache().get("freebies_br") {
+        return cached;
+    }
+
     let installed = detect_installed_launchers();
     let mut results: Vec<FreebieOffer> = Vec::new();
 
@@ -1335,6 +1380,9 @@ pub fn fetch_free_games() -> Vec<FreebieOffer> {
         rank(&a.status).cmp(&rank(&b.status))
     });
 
+    if !results.is_empty() {
+        freebies_cache().insert("freebies_br".to_string(), results.clone());
+    }
     results
 }
 

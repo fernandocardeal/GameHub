@@ -1,13 +1,27 @@
 use crate::models::CoverCandidate;
+use crate::net_cache::TtlCache;
 use crate::storage;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const USER_AGENT: &str = "GameHubLauncher/0.1 (Windows Desktop)";
+const USER_AGENT: &str = "GameHubLauncher/1.0 (Windows Desktop)";
+
+static COVER_SEARCH_CACHE: OnceLock<TtlCache<Vec<CoverCandidate>>> = OnceLock::new();
+static IMAGE_PROBE_CACHE: OnceLock<TtlCache<bool>> = OnceLock::new();
+
+fn cover_search_cache() -> &'static TtlCache<Vec<CoverCandidate>> {
+    COVER_SEARCH_CACHE.get_or_init(|| TtlCache::new(Duration::from_secs(900), 64))
+}
+
+fn image_probe_cache() -> &'static TtlCache<bool> {
+    IMAGE_PROBE_CACHE.get_or_init(|| TtlCache::new(Duration::from_secs(3600), 256))
+}
 
 pub fn search_online_covers(query: &str, source_filter: &str) -> Vec<CoverCandidate> {
     let trimmed = query.trim();
@@ -16,6 +30,11 @@ pub fn search_online_covers(query: &str, source_filter: &str) -> Vec<CoverCandid
     }
 
     let filter = source_filter.trim().to_ascii_lowercase();
+    let cache_key = format!("{}|{}", trimmed.to_ascii_lowercase(), filter);
+    if let Some(cached) = cover_search_cache().get(&cache_key) {
+        return cached;
+    }
+
     let want_all = filter.is_empty() || filter == "all";
 
     let mut results: Vec<CoverCandidate> = Vec::new();
@@ -67,6 +86,9 @@ pub fn search_online_covers(query: &str, source_filter: &str) -> Vec<CoverCandid
         });
     }
 
+    if !results.is_empty() {
+        cover_search_cache().insert(cache_key, results.clone());
+    }
     results
 }
 
@@ -149,8 +171,7 @@ pub fn download_cover_to_cache(game_id: &str, url: &str) -> Result<String, Strin
     let filename = format!("{}_{}.{}", safe_prefix, ts, ext);
     let dest = covers_dir.join(filename);
 
-    fs::write(&dest, &bytes)
-        .map_err(|e| format!("Erro ao salvar capa em {}: {}", dest.display(), e))?;
+    storage::atomic_write_bytes(&dest, &bytes, false)?;
 
     Ok(dest.to_string_lossy().to_string())
 }
@@ -177,6 +198,10 @@ fn fetch_json(url: &str) -> Option<Value> {
 }
 
 fn url_exists_image(url: &str) -> bool {
+    if let Some(cached) = image_probe_cache().get(url) {
+        return cached;
+    }
+
     let output = Command::new("curl.exe")
         .args([
             "-sSLI",
@@ -190,13 +215,15 @@ fn url_exists_image(url: &str) -> bool {
         .creation_flags(CREATE_NO_WINDOW)
         .output();
 
-    match output {
+    let exists = match output {
         Ok(out) if out.status.success() => {
             let headers = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
             headers.contains("image/")
         }
         _ => false,
-    }
+    };
+    image_probe_cache().insert(url.to_string(), exists);
+    exists
 }
 
 fn search_steam_covers(query: &str) -> Vec<CoverCandidate> {
@@ -216,66 +243,87 @@ fn search_steam_covers(query: &str) -> Vec<CoverCandidate> {
         None => return Vec::new(),
     };
 
-    let mut out = Vec::new();
-    for item in items.iter().take(6) {
-        let id = match item.get("id").and_then(|v| v.as_u64()) {
-            Some(i) => i,
-            None => continue,
-        };
-        let title = item
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or(query)
-            .to_string();
+    let entries: Vec<(u64, String)> = items
+        .iter()
+        .take(6)
+        .filter_map(|item| {
+            let id = item.get("id").and_then(|v| v.as_u64())?;
+            let title = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(query)
+                .to_string();
+            Some((id, title))
+        })
+        .collect();
 
-        // Check vertical 600x900 library poster (2x or 1x)
-        let portrait_2x = format!(
-            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900_2x.jpg",
-            id
-        );
-        let portrait_1x = format!(
-            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
-            id
-        );
+    // Probe all Steam poster URLs in parallel (~6x faster than sequential HEAD probes!)
+    let mut per_item: Vec<Vec<CoverCandidate>> = Vec::with_capacity(entries.len());
+    std::thread::scope(|s| {
+        let handles: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .map(|(idx, (id, title))| {
+                let id = *id;
+                let title = title.clone();
+                s.spawn(move || {
+                    let mut batch = Vec::new();
+                    let portrait_2x = format!(
+                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900_2x.jpg",
+                        id
+                    );
+                    let portrait_1x = format!(
+                        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
+                        id
+                    );
 
-        if url_exists_image(&portrait_2x) {
-            out.push(CoverCandidate {
-                title: title.clone(),
-                source: "Steam".to_string(),
-                kind: "Capa Vertical HD".to_string(),
-                preview_url: portrait_1x.clone(),
-                download_url: portrait_2x,
-                aspect: "portrait".to_string(),
-            });
-        } else if url_exists_image(&portrait_1x) {
-            out.push(CoverCandidate {
-                title: title.clone(),
-                source: "Steam".to_string(),
-                kind: "Capa Vertical".to_string(),
-                preview_url: portrait_1x.clone(),
-                download_url: portrait_1x,
-                aspect: "portrait".to_string(),
-            });
+                    if url_exists_image(&portrait_2x) {
+                        batch.push(CoverCandidate {
+                            title: title.clone(),
+                            source: "Steam".to_string(),
+                            kind: "Capa Vertical HD".to_string(),
+                            preview_url: portrait_1x.clone(),
+                            download_url: portrait_2x,
+                            aspect: "portrait".to_string(),
+                        });
+                    } else if url_exists_image(&portrait_1x) {
+                        batch.push(CoverCandidate {
+                            title: title.clone(),
+                            source: "Steam".to_string(),
+                            kind: "Capa Vertical".to_string(),
+                            preview_url: portrait_1x.clone(),
+                            download_url: portrait_1x,
+                            aspect: "portrait".to_string(),
+                        });
+                    }
+
+                    if idx < 3 {
+                        let header = format!(
+                            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
+                            id
+                        );
+                        batch.push(CoverCandidate {
+                            title,
+                            source: "Steam".to_string(),
+                            kind: "Banner Oficial".to_string(),
+                            preview_url: header.clone(),
+                            download_url: header,
+                            aspect: "landscape".to_string(),
+                        });
+                    }
+                    batch
+                })
+            })
+            .collect();
+
+        for h in handles {
+            if let Ok(b) = h.join() {
+                per_item.push(b);
+            }
         }
+    });
 
-        // Also offer official Steam header banner for top 2 matches
-        if out.len() <= 4 {
-            let header = format!(
-                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
-                id
-            );
-            out.push(CoverCandidate {
-                title,
-                source: "Steam".to_string(),
-                kind: "Banner Oficial".to_string(),
-                preview_url: header.clone(),
-                download_url: header,
-                aspect: "landscape".to_string(),
-            });
-        }
-    }
-
-    out
+    per_item.into_iter().flatten().collect()
 }
 
 fn search_gog_covers(query: &str) -> Vec<CoverCandidate> {
@@ -413,69 +461,91 @@ fn search_cheapshark_covers(query: &str) -> Vec<CoverCandidate> {
         None => return Vec::new(),
     };
 
+    let entries: Vec<(String, Option<String>, Option<String>)> = items
+        .iter()
+        .take(6)
+        .map(|item| {
+            let title = item
+                .get("external")
+                .and_then(|v| v.as_str())
+                .unwrap_or(query)
+                .to_string();
+            let app_id = item
+                .get("steamAppID")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let thumb = item
+                .get("thumb")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            (title, app_id, thumb)
+        })
+        .collect();
+
     let mut out = Vec::new();
-    for item in items {
-        let title = item
-            .get("external")
-            .and_then(|v| v.as_str())
-            .unwrap_or(query)
-            .to_string();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = entries
+            .into_iter()
+            .map(|(title, app_id, thumb)| {
+                s.spawn(move || {
+                    if let Some(id) = app_id {
+                        let poster = format!(
+                            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
+                            id
+                        );
+                        if url_exists_image(&poster) {
+                            return Some(CoverCandidate {
+                                title,
+                                source: "Multi-Store".to_string(),
+                                kind: "Capa Vertical".to_string(),
+                                preview_url: poster.clone(),
+                                download_url: poster,
+                                aspect: "portrait".to_string(),
+                            });
+                        }
+                    }
 
-        // If CheapShark links to a Steam AppID, offer its vertical cover too
-        if let Some(app_id) = item.get("steamAppID").and_then(|v| v.as_str()) {
-            if !app_id.is_empty() {
-                let poster = format!(
-                    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
-                    app_id
-                );
-                if url_exists_image(&poster) {
-                    out.push(CoverCandidate {
-                        title: title.clone(),
-                        source: "Multi-Store".to_string(),
-                        kind: "Capa Vertical".to_string(),
-                        preview_url: poster.clone(),
-                        download_url: poster,
-                        aspect: "portrait".to_string(),
-                    });
-                    continue;
-                }
+                    if let Some(t) = thumb {
+                        let upgraded = if t.contains("store.ubisoft.com") {
+                            t.replace("sw=197", "sw=600").replace("sh=261", "sh=800")
+                        } else {
+                            t
+                        };
+                        let is_ubi = upgraded.contains("ubisoft.com");
+                        return Some(CoverCandidate {
+                            title,
+                            source: if is_ubi {
+                                "Ubisoft Store".to_string()
+                            } else {
+                                "Multi-Store".to_string()
+                            },
+                            kind: if is_ubi {
+                                "Capa Vertical".to_string()
+                            } else {
+                                "Miniatura".to_string()
+                            },
+                            preview_url: upgraded.clone(),
+                            download_url: upgraded,
+                            aspect: if is_ubi {
+                                "portrait".to_string()
+                            } else {
+                                "landscape".to_string()
+                            },
+                        });
+                    }
+                    None
+                })
+            })
+            .collect();
+
+        for h in handles {
+            if let Ok(Some(cand)) = h.join() {
+                out.push(cand);
             }
         }
-
-        if let Some(thumb) = item.get("thumb").and_then(|v| v.as_str()) {
-            if !thumb.is_empty() {
-                // Upgrade Ubisoft Store thumbnail dimensions if present
-                let upgraded = if thumb.contains("store.ubisoft.com") {
-                    thumb
-                        .replace("sw=197", "sw=600")
-                        .replace("sh=261", "sh=800")
-                } else {
-                    thumb.to_string()
-                };
-                let is_ubi = upgraded.contains("ubisoft.com");
-                out.push(CoverCandidate {
-                    title,
-                    source: if is_ubi {
-                        "Ubisoft Store".to_string()
-                    } else {
-                        "Multi-Store".to_string()
-                    },
-                    kind: if is_ubi {
-                        "Capa Vertical".to_string()
-                    } else {
-                        "Miniatura".to_string()
-                    },
-                    preview_url: upgraded.clone(),
-                    download_url: upgraded,
-                    aspect: if is_ubi {
-                        "portrait".to_string()
-                    } else {
-                        "landscape".to_string()
-                    },
-                });
-            }
-        }
-    }
+    });
 
     out
 }

@@ -5,9 +5,15 @@ use crate::models::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use windows_sys::Win32::Storage::FileSystem::{
+    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+};
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
@@ -15,6 +21,87 @@ const STORAGE_CONFIG_FILE: &str = "storage_config.json";
 const STATE_FILE_NAME: &str = "gamehub_state.json";
 const ONEDRIVE_SUBFOLDER: &str = "GameHubData";
 const VALID_STATUSES: &[&str] = &["", "playing", "completed", "coop", "paused", "backlog"];
+const CURRENT_UI_REV: u32 = 2;
+
+static ACTIVE_DIR_CACHE: OnceLock<RwLock<Option<(PathBuf, bool, String)>>> = OnceLock::new();
+
+fn active_dir_cache() -> &'static RwLock<Option<(PathBuf, bool, String)>> {
+    ACTIVE_DIR_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn invalidate_active_dir_cache() {
+    if let Ok(mut guard) = active_dir_cache().write() {
+        *guard = None;
+    }
+}
+
+fn to_wide_null(path: &Path) -> Vec<u16> {
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+/// Atomic OneDrive-safe file writer: writes to a PID-scoped temp file, flushes to disk,
+/// maintains a `.bak` copy for recovery, and atomically replaces the target via MoveFileExW
+/// with short retries for OneDrive sharing locks (ERROR_SHARING_VIOLATION).
+pub fn atomic_write_bytes(path: &Path, bytes: &[u8], keep_backup: bool) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Falha ao preparar pasta {}: {}", parent.display(), e))?;
+    }
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("state");
+    let tmp_path = path.with_file_name(format!("{}.tmp.{}", file_name, std::process::id()));
+
+    {
+        let mut f = File::create(&tmp_path)
+            .map_err(|e| format!("Falha ao criar arquivo temporário: {}", e))?;
+        f.write_all(bytes)
+            .map_err(|e| format!("Falha ao gravar arquivo temporário: {}", e))?;
+        let _ = f.sync_all();
+    }
+
+    if keep_backup && path.is_file() {
+        let bak_path = path.with_file_name(format!("{}.bak", file_name));
+        let _ = fs::copy(path, &bak_path);
+    }
+
+    let src_w = to_wide_null(&tmp_path);
+    let dst_w = to_wide_null(path);
+    let backoffs = [25u64, 50, 100, 200];
+
+    for (attempt, delay) in backoffs.iter().enumerate() {
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if attempt + 1 < backoffs.len() && err.raw_os_error() == Some(32) {
+            std::thread::sleep(Duration::from_millis(*delay));
+            continue;
+        }
+        // Fallback if MoveFileExW fails for cross-volume edge cases
+        if fs::write(path, bytes).is_ok() {
+            let _ = fs::remove_file(&tmp_path);
+            return Ok(());
+        }
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Falha ao salvar {}: {}", path.display(), err));
+    }
+
+    let _ = fs::remove_file(&tmp_path);
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StorageBootstrapConfig {
@@ -86,25 +173,33 @@ fn write_bootstrap_mode(mode: &str) -> Result<(), String> {
     let cfg = StorageBootstrapConfig {
         mode: mode.to_string(),
     };
-    let json = serde_json::to_string_pretty(&cfg)
+    let json = serde_json::to_vec_pretty(&cfg)
         .map_err(|e| format!("Falha ao serializar config de armazenamento: {}", e))?;
-    fs::write(&cfg_path, json)
-        .map_err(|e| format!("Falha ao salvar {}: {}", cfg_path.display(), e))
+    atomic_write_bytes(&cfg_path, &json, false)
 }
 
 fn resolve_active_dir_no_create() -> (PathBuf, bool, String) {
+    if let Ok(guard) = active_dir_cache().read() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
+
     let mode = read_bootstrap_mode();
     let roaming = roaming_data_dir();
 
-    if mode == "roaming" {
-        return (roaming, false, mode);
-    }
+    let resolved = if mode == "roaming" {
+        (roaming, false, mode)
+    } else if let Some(od_dir) = onedrive_data_dir() {
+        (od_dir, true, mode)
+    } else {
+        (roaming, false, mode)
+    };
 
-    if let Some(od_dir) = onedrive_data_dir() {
-        return (od_dir, true, mode);
+    if let Ok(mut guard) = active_dir_cache().write() {
+        *guard = Some(resolved.clone());
     }
-
-    (roaming, false, mode)
+    resolved
 }
 
 pub fn get_storage_info() -> StorageLocationInfo {
@@ -262,8 +357,33 @@ pub fn remap_covers_to_dir(state: &mut PersistedData, target_covers_dir: &Path) 
     }
 }
 
+fn read_state_file_with_backup(path: &Path) -> Option<PersistedData> {
+    if let Ok(raw) = fs::read_to_string(path) {
+        if let Ok(parsed) = serde_json::from_str::<PersistedData>(&raw) {
+            return Some(parsed);
+        }
+    }
+    let bak = path.with_file_name(format!("{}.bak", STATE_FILE_NAME));
+    if let Ok(raw) = fs::read_to_string(&bak) {
+        if let Ok(parsed) = serde_json::from_str::<PersistedData>(&raw) {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+fn migrate_legacy_theme(theme: &str) -> String {
+    match theme.trim().to_ascii_lowercase().as_str() {
+        "obsidian" | "arctic-light" | "" => "atelier-paper".to_string(),
+        "emerald-deck" => "sage-sand".to_string(),
+        "crimson-forge" => "copper-dusk".to_string(),
+        "cyber-neon" => "nordic-slate".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// Initializes active storage (auto-migrating from Roaming to OneDrive on first launch if OneDrive exists)
-/// and loads persisted state.
+/// and loads persisted state with `.bak` recovery and one-time v1.0 UI theme migration.
 pub fn load_state() -> PersistedData {
     let (active_dir, using_onedrive, mode) = resolve_active_dir_no_create();
     let _ = fs::create_dir_all(&active_dir);
@@ -278,29 +398,29 @@ pub fn load_state() -> PersistedData {
         let _ = copy_data_directory_contents(&roaming_dir, &active_dir);
     }
 
-    let mut loaded = if let Ok(raw) = fs::read_to_string(&active_state_file) {
-        serde_json::from_str::<PersistedData>(&raw).unwrap_or_default()
-    } else if roaming_state_file.is_file() {
-        fs::read_to_string(&roaming_state_file)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<PersistedData>(&raw).ok())
-            .unwrap_or_default()
-    } else {
-        PersistedData::default()
-    };
+    let mut loaded = read_state_file_with_backup(&active_state_file)
+        .or_else(|| read_state_file_with_backup(&roaming_state_file))
+        .unwrap_or_default();
+
+    let mut needs_migration_save = false;
+    if loaded.ui_rev < CURRENT_UI_REV {
+        loaded.settings.theme = migrate_legacy_theme(&loaded.settings.theme);
+        loaded.ui_rev = CURRENT_UI_REV;
+        needs_migration_save = true;
+    }
 
     loaded.settings.storage_mode = mode;
+    if needs_migration_save && active_state_file.is_file() {
+        let _ = save_state(&loaded);
+    }
     loaded
 }
 
 pub fn save_state(state: &PersistedData) -> Result<(), String> {
     let path = state_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let json = serde_json::to_string_pretty(state)
+    let bytes = serde_json::to_vec(state)
         .map_err(|e| format!("Falha ao serializar estado: {}", e))?;
-    fs::write(&path, json).map_err(|e| format!("Falha ao salvar {}: {}", path.display(), e))
+    atomic_write_bytes(&path, &bytes, true)
 }
 
 pub fn switch_storage_mode(
@@ -320,6 +440,7 @@ pub fn switch_storage_mode(
     save_state(state)?;
 
     write_bootstrap_mode(&normalized)?;
+    invalidate_active_dir_cache();
     state.settings.storage_mode = normalized;
 
     let new_dir = data_dir();
@@ -352,7 +473,7 @@ fn normalize_store_choice(store: Option<String>) -> String {
     }
 }
 
-pub fn upsert_custom_game(
+pub fn upsert_custom_game_no_save(
     state: &mut PersistedData,
     input: CustomGameInput,
 ) -> Result<CustomGameRecord, String> {
@@ -414,6 +535,14 @@ pub fn upsert_custom_game(
         }
     }
 
+    Ok(record)
+}
+
+pub fn upsert_custom_game(
+    state: &mut PersistedData,
+    input: CustomGameInput,
+) -> Result<CustomGameRecord, String> {
+    let record = upsert_custom_game_no_save(state, input)?;
     save_state(state)?;
     Ok(record)
 }
@@ -631,26 +760,50 @@ pub fn record_launch(state: &mut PersistedData, game_id: &str) -> Result<GameUse
     Ok(cloned)
 }
 
-pub fn record_play_session(
+pub fn record_play_session_no_save(
     state: &mut PersistedData,
     game_id: &str,
     started_at: u64,
     duration_seconds: u64,
-) -> Result<(), String> {
+) -> bool {
     if duration_seconds < 15 {
-        return Ok(());
+        return false;
     }
     state.play_sessions.push(PlaySessionRecord {
         game_id: game_id.to_string(),
         started_at,
         duration_seconds,
     });
-    // Keep up to the most recent 1000 sessions so the JSON stays tiny and fast
     if state.play_sessions.len() > 1000 {
         let excess = state.play_sessions.len() - 1000;
         state.play_sessions.drain(0..excess);
     }
-    save_state(state)
+    true
+}
+
+pub fn record_play_session(
+    state: &mut PersistedData,
+    game_id: &str,
+    started_at: u64,
+    duration_seconds: u64,
+) -> Result<(), String> {
+    if record_play_session_no_save(state, game_id, started_at, duration_seconds) {
+        save_state(state)?;
+    }
+    Ok(())
+}
+
+pub fn add_tracked_playtime_no_save(
+    state: &mut PersistedData,
+    game_id: &str,
+    delta_secs: u64,
+) -> GameUserMeta {
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    if delta_secs > 0 {
+        meta.tracked_playtime_seconds = meta.tracked_playtime_seconds.saturating_add(delta_secs);
+        meta.last_played = Some(now_unix_secs());
+    }
+    meta.clone()
 }
 
 pub fn add_tracked_playtime(
@@ -658,16 +811,24 @@ pub fn add_tracked_playtime(
     game_id: &str,
     delta_secs: u64,
 ) -> Result<GameUserMeta, String> {
-    let meta = state.game_meta.entry(game_id.to_string()).or_default();
-    if delta_secs > 0 {
-        meta.tracked_playtime_seconds = meta.tracked_playtime_seconds.saturating_add(delta_secs);
-        meta.last_played = Some(now_unix_secs());
-    }
-    let cloned = meta.clone();
+    let cloned = add_tracked_playtime_no_save(state, game_id, delta_secs);
     if delta_secs > 0 {
         save_state(state)?;
     }
     Ok(cloned)
+}
+
+pub fn add_external_session_playtime_no_save(
+    state: &mut PersistedData,
+    game_id: &str,
+    delta_secs: u64,
+) -> GameUserMeta {
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    if delta_secs > 0 {
+        meta.external_session_seconds = meta.external_session_seconds.saturating_add(delta_secs);
+        meta.last_played = Some(now_unix_secs());
+    }
+    meta.clone()
 }
 
 pub fn add_external_session_playtime(
@@ -675,12 +836,7 @@ pub fn add_external_session_playtime(
     game_id: &str,
     delta_secs: u64,
 ) -> Result<GameUserMeta, String> {
-    let meta = state.game_meta.entry(game_id.to_string()).or_default();
-    if delta_secs > 0 {
-        meta.external_session_seconds = meta.external_session_seconds.saturating_add(delta_secs);
-        meta.last_played = Some(now_unix_secs());
-    }
-    let cloned = meta.clone();
+    let cloned = add_external_session_playtime_no_save(state, game_id, delta_secs);
     if delta_secs > 0 {
         save_state(state)?;
     }

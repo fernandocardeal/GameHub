@@ -1,26 +1,26 @@
 # GameHub
 
-Launcher unificado de jogos para Windows desenvolvido em **Rust + Tauri v2** (sem Node.js), focado em performance, baixo consumo de memória e interface moderna.
+Launcher unificado de jogos para Windows desenvolvido em **Rust + Tauri v2** (sem Node.js), com interface autoral minimalista, alta performance e baixo consumo de memória.
+
+## Novidades da v1.0.0 — Redesign Autoral & Otimização Completa
+
+- **Nova arquitetura visual "Zero-Chrome" em tela cheia:** fim da barra lateral fixa escura genérica. Navegação superior limpa (`Biblioteca`, `Estatísticas`, `Ofertas`, `Desejos`), faixa contextual de filtros apenas na biblioteca (`Lojas` e `Coleções` em popovers limpos) e **Command Palette (`Ctrl+K`)** para buscar jogos e executar ações em segundos.
+- **6 temas autorais calibrados em contraste WCAG AA (sem preto absoluto):** novo tema padrão claro **`Atelier Paper`** (papel arquitetônico quente + terracota) ao lado de **`Sage Studio`**, **`Warm Studio`**, **`Retrô 16-Bit`** (com scanlines CRT restritas às artes de capa, preservando a nitidez do texto), **`Nordic Slate`** e **`Copper Dusk`**.
+- **Capas como protagonistas:** cartões sem bordas externas ou excesso de badges, destaque editorial *Continuar Jogando* sem blur pesado, painel lateral (**Inspector Sheet**) organizado em 3 abas (`Resumo`, `Saves`, `Inicializador`), tabela comparativa horizontal em **Ofertas** com **Radar Grátis** compacto em 1 linha, e **Estatísticas** com layout editorial assimétrico, barra empilhada real de discos e seletor de métricas por loja (`Horas`, `Jogos`, `Disco`).
+- **Otimização profunda (Rust + WebView2):**
+  - **Zero-Rescan Delta Engine:** scanners das 9 lojas paralelizados via `std::thread::scope` e cache em memória — editar capa, tags, status ou ocultar jogos responde em `< 1 ms` sem reescanear disco ou Registro.
+  - **Cache TTL em memória** para Ofertas, Radar Grátis e busca de capas online (com probes paralelos ~6x mais rápidos) e `post_json` via `stdin` sem arquivos temporários.
+  - **Escrita atômica segura para OneDrive** (`tmp + fsync + MoveFileExW + .bak`), watcher de processos otimizado com cache por PID e checkpoint a cada 2 minutos.
+  - **Renderização fluida no frontend:** cache LRU limitado de `Blob` URLs (`URL.revokeObjectURL`), carregamento preguiçoso real com `IntersectionObserver` + `img.decode()`, atualização cirúrgica de cards (`patchGameCard`) sem recriar a grade e navegação por teclado + controle com HUD contextual discreto.
 
 ## Principais Recursos
 
 - **Catálogo embutido com 50 lojas e launchers:** detecção automática em Rust para **Steam**, **Epic Games (v1 e v2)**, **Xbox / Microsoft Store**, **Ubisoft Connect**, **EA App**, **Rockstar Games**, **GOG Galaxy**, **Riot Games**, **Battle.net**, **Roblox** e mais de 40 outras plataformas.
-- **Guia "Pesquisar Ofertas" + Radar de Jogos Grátis + Lista de Desejos:** pesquise qualquer jogo simultaneamente na **Steam**, **Epic Games**, **Nuuvem**, **Ubisoft Store**, **GOG** e **Xbox / Microsoft Store** com preços em BRL, acompanhe **jogos 100% grátis da semana** (Epic Games e Steam) e monitore sua **Lista de Desejos** com alertas de meta de preço.
-- **Backup Automático de Saves (Nuvem/Local), Contador de Sessão Externa & Desinstalador:** vincule a pasta de saves de jogos externos/portáteis para fazer snapshot automático (sincronizado via OneDrive) ao fechar o jogo, inicie um **contador para sessão externa** (para partidas na web, console ou celular somadas ao tempo total com detalhamento separado por plataforma) e acione o desinstalador oficial direto pelo GameHub.
-- **Organização completa da biblioteca:**
-  - **Ocultar jogos:** esconda ferramentas da Steam, betas ou jogos indesejados e restaure quando quiser pela aba **Ocultos**.
-  - **Coleções personalizadas e Status (Backlog):** crie tags próprias e marque jogos como *Jogando*, *Zerado*, *Co-op*, *Pausado* ou *Backlog*.
-  - **Sidebar dinâmica:** exibe apenas lojas, status e coleções relevantes.
-- **Jogos externos & Scanner de Pastas Portáteis:** adicione jogos manualmente (badge de **bandeira pirata** ou vinculados a qualquer um dos 50 launchers) ou cadastre pastas (ex.: `D:\Jogos`) para encontrar e importar jogos portáteis em lote.
-- **Roleta "O que jogar?":** sorteio animado filtrável por biblioteca inteira, filtro atual, favoritos ou backlog/não jogados.
-- **Navegação por Controle (Gamepad):** suporte nativo para controles de Xbox, PlayStation e XInput (D-Pad/Analógico, `A`, `X`, `Y`, `B`, `LB/RB`, `Start`).
-- **Painel de Estatísticas:** total de horas jogadas, Top 5 mais jogados, histórico semanal de sessões, distribuição por loja e espaço ocupado por disco (`C:\`, `D:\`, etc.).
-- **Discord Rich Presence:** exibe no perfil do Discord o jogo em execução (inclusive jogos externos) com o tempo da sessão.
-- **Bandeja do Sistema (Tray) com Acesso Rápido:** clique direito no ícone da bandeja para abrir os **5 jogos mais recentes** ou parar um jogo rodando sem precisar abrir a janela principal; instância única estilo Discord e inicialização com o Windows (`--minimized` opcional).
-- **Backup em 1 clique (.zip) & Sincronização OneDrive:** detecta automaticamente o **OneDrive** do usuário (`OneDrive\GameHubData`) — mantendo fallback automático em `%APPDATA%\GameHub` caso não exista — além de exportar/importar todo o estado + capas em um único `.zip`.
-- **Editor universal e Gestor de Capas Online:** personalize nome, executável/argumentos, notas e baixe capas da Steam, GOG, Xbox Store e Multi-Store.
-- **Visual refinado e 7 temas (incluindo Retrô 16-Bit):** destaque *Continuar Jogando* no topo da biblioteca, cartões focados nas capas sem poluição visual ou emojis misturados, Grade responsiva (`Auto`, `4`, `5`, `6` colunas), Lista e 7 temas artesanais (`Graphite`, `Retrô 16-Bit`, `Nordic Slate`, `Tactical Green`, `Crimson Ash`, `Midnight Cyan` e `Studio Light`).
-- **Auto-Updater com Changelog (GitHub Releases):** verifica novas versões ao abrir, exibe as novidades formatadas da Release e instala a atualização mantendo todos os dados intactos.
+- **Ofertas nas Lojas + Radar Grátis + Lista de Desejos:** compare preços em BRL simultaneamente na **Steam**, **Epic Games**, **Nuuvem**, **Ubisoft Store**, **GOG** e **Xbox / Microsoft Store**, acompanhe jogos 100% grátis da semana e defina metas de alerta na Lista de Desejos.
+- **Backup Automático de Saves, Contador de Sessão Externa & Desinstalador:** backup automático de saves (sincronizado via OneDrive), cronômetro para sessões externas (web, console ou celular) somado ao tempo total com barra de detalhamento por origem e desinstalador oficial integrado.
+- **Organização & Descoberta:** ocultar jogos, coleções personalizadas, status (*Jogando*, *Zerado*, *Co-op*, *Pausado*, *Backlog*), scanner de pastas de jogos portáteis, **Roleta "O que jogar?"** e **Command Palette (`Ctrl+K`)**.
+- **Controle (Gamepad) & Teclado:** navegação nativa com controles Xbox/PlayStation/XInput, setas do teclado (`Enter`, `Shift+Enter`, `F`, `R`, `/`) e HUD contextual automático.
+- **Discord Rich Presence, Tray & OneDrive:** exibição da sessão atual no Discord (inclusive jogos locais), bandeja do sistema com acesso rápido aos 5 recentes, instância única, inicialização com o Windows, sincronização automática em `OneDrive\GameHubData` (com fallback em `%APPDATA%\GameHub`), backup `.zip` em 1 clique e **Auto-Updater com Changelog** via GitHub Releases.
 
 ## Instalação (Windows 10/11 64-bit)
 

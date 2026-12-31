@@ -84,16 +84,16 @@ export function getStoreIcon(storeId, launcherDef = null) {
 
 export function getStoreLabel(storeId, launcherDef = null) {
   const id = (storeId || "external").toLowerCase();
-  if (id === "external") return "Externo (Pirata)";
+  if (id === "external") return "Jogo local";
   if (id === "nuuvem") return "Nuuvem";
   return launcherDef?.name || storeId;
 }
 
 export function getStoreColor(storeId, launcherDef = null) {
   const id = (storeId || "external").toLowerCase();
-  if (id === "external") return "#f87171";
-  if (id === "nuuvem") return "#00a8e8";
-  return launcherDef?.color || "#94a3b8";
+  if (id === "external") return "#d94f3d";
+  if (id === "nuuvem") return "#0098d4";
+  return launcherDef?.color || "#64748b";
 }
 
 export const UI_ICONS = {
@@ -267,14 +267,19 @@ export const UI_ICONS = {
     <polyline points="17 21 17 13 7 13 7 21"/>
     <polyline points="7 3 7 8 15 8"/>
   </svg>`,
+  chevronDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="6 9 12 15 18 9"/>
+  </svg>`,
+  command: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/>
+  </svg>`,
 };
 
 export const THEMES = [
-  { id: "obsidian", name: "Graphite", tag: "Padrão", swatch: "linear-gradient(135deg, #0d0f13 50%, #3b82f6 50%)" },
-  { id: "retro-crt", name: "Retrô 16-Bit", tag: "Arcade CRT", swatch: "linear-gradient(135deg, #161926 48%, #f59e0b 48%)" },
-  { id: "nordic-slate", name: "Nordic Slate", tag: "Frio", swatch: "linear-gradient(135deg, #191f2b 50%, #38bdf8 50%)" },
-  { id: "emerald-deck", name: "Tactical Green", tag: "Console", swatch: "linear-gradient(135deg, #0e1613 50%, #10b981 50%)" },
-  { id: "crimson-forge", name: "Crimson Ash", tag: "Escuro", swatch: "linear-gradient(135deg, #161012 50%, #e11d48 50%)" },
-  { id: "cyber-neon", name: "Midnight Cyan", tag: "Contraste", swatch: "linear-gradient(135deg, #0d101d 50%, #06b6d4 50%)" },
-  { id: "arctic-light", name: "Studio Light", tag: "Claro", swatch: "linear-gradient(135deg, #f3f4f6 50%, #2563eb 50%)" },
+  { id: "atelier-paper", name: "Atelier Paper", tag: "Padrão · Claro", swatch: "linear-gradient(135deg, #F4F1EA 52%, #C8431D 52%)" },
+  { id: "sage-sand", name: "Sage Studio", tag: "Claro", swatch: "linear-gradient(135deg, #ECEFE9 52%, #1F6B4E 52%)" },
+  { id: "warm-charcoal", name: "Warm Studio", tag: "Escuro", swatch: "linear-gradient(135deg, #1E1C1A 52%, #E68A3E 52%)" },
+  { id: "retro-crt", name: "Retrô 16-Bit", tag: "Arcade CRT", swatch: "linear-gradient(135deg, #1A1E2E 52%, #F5A623 52%)" },
+  { id: "nordic-slate", name: "Nordic Slate", tag: "Frio", swatch: "linear-gradient(135deg, #1B212C 52%, #52B8F5 52%)" },
+  { id: "copper-dusk", name: "Copper Dusk", tag: "Noturno", swatch: "linear-gradient(135deg, #221C20 52%, #EB667F 52%)" },
 ];

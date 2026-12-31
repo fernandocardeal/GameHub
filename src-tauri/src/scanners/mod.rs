@@ -14,31 +14,40 @@ use crate::models::{Game, LaunchMethod, LibrarySnapshot, PersistedData};
 use crate::storage;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+#[cfg(test)]
 use std::time::Instant;
 
-pub fn build_library(
-    state: &PersistedData,
-    running_sessions: &HashMap<String, (u64, bool)>,
-) -> LibrarySnapshot {
-    let started = Instant::now();
-
+/// Runs all 9 store scanners in parallel via `std::thread::scope` and deduplicates by install dir.
+pub fn scan_installed_stores() -> Vec<Game> {
     let mut all_games: Vec<Game> = Vec::new();
     let mut seen_install_dirs: HashSet<String> = HashSet::new();
 
-    // Order matters: dedicated store scanners first, then unified 50-launcher catalog scanner
-    let scanned_batches = [
-        steam::scan_steam(),
-        epic::scan_epic(),
-        xbox::scan_xbox(),
-        ubisoft::scan_ubisoft(),
-        ea::scan_ea(),
-        rockstar::scan_rockstar(),
-        gog::scan_gog(),
-        riot::scan_riot(),
-        catalog_scanner::scan_catalog_launchers(),
-    ];
+    let batches: [Vec<Game>; 9] = std::thread::scope(|s| {
+        let h0 = s.spawn(steam::scan_steam);
+        let h1 = s.spawn(epic::scan_epic);
+        let h2 = s.spawn(xbox::scan_xbox);
+        let h3 = s.spawn(ubisoft::scan_ubisoft);
+        let h4 = s.spawn(ea::scan_ea);
+        let h5 = s.spawn(rockstar::scan_rockstar);
+        let h6 = s.spawn(gog::scan_gog);
+        let h7 = s.spawn(riot::scan_riot);
+        let h8 = s.spawn(catalog_scanner::scan_catalog_launchers);
 
-    for batch in scanned_batches {
+        [
+            h0.join().unwrap_or_default(),
+            h1.join().unwrap_or_default(),
+            h2.join().unwrap_or_default(),
+            h3.join().unwrap_or_default(),
+            h4.join().unwrap_or_default(),
+            h5.join().unwrap_or_default(),
+            h6.join().unwrap_or_default(),
+            h7.join().unwrap_or_default(),
+            h8.join().unwrap_or_default(),
+        ]
+    });
+
+    // Preserve priority order: dedicated store scanners first, then 50-launcher catalog scanner
+    for batch in batches {
         for game in batch {
             if let Some(dir) = &game.install_dir {
                 let norm = normalize_path(dir);
@@ -49,6 +58,19 @@ pub fn build_library(
             all_games.push(game);
         }
     }
+
+    all_games
+}
+
+/// Fast (<1 ms) pure in-memory hydration combining cached scanned games with persisted user state.
+pub fn hydrate_library(
+    raw_scanned: &[Game],
+    state: &PersistedData,
+    running_sessions: &HashMap<String, (u64, bool)>,
+    scan_duration_ms: u64,
+) -> LibrarySnapshot {
+    let mut all_games: Vec<Game> = Vec::with_capacity(raw_scanned.len() + state.custom_games.len());
+    all_games.extend(raw_scanned.iter().cloned());
 
     // Add manually configured games (assigned to "external" Pirate Flag OR any of the 50 launchers!)
     for custom in &state.custom_games {
@@ -220,13 +242,28 @@ pub fn build_library(
         launchers: catalog::launchers().to_vec(),
         settings: state.settings.clone(),
         store_counts,
-        scan_duration_ms: started.elapsed().as_millis() as u64,
+        scan_duration_ms,
         covers_dir: storage::covers_dir_no_create().to_string_lossy().to_string(),
         collections: state.custom_collections.clone(),
         portable_folders: state.portable_folders.clone(),
         wishlist: state.wishlist.clone(),
         storage_info: storage::get_storage_info(),
     }
+}
+
+#[cfg(test)]
+pub fn build_library(
+    state: &PersistedData,
+    running_sessions: &HashMap<String, (u64, bool)>,
+) -> LibrarySnapshot {
+    let started = Instant::now();
+    let raw = scan_installed_stores();
+    hydrate_library(
+        &raw,
+        state,
+        running_sessions,
+        started.elapsed().as_millis() as u64,
+    )
 }
 
 fn normalize_path(path: &str) -> String {
