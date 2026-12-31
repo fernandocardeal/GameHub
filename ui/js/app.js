@@ -774,13 +774,9 @@ function formatPlaytime(seconds, emptyLabel = "") {
   if (s < 60) return "< 1 min";
   const mins = Math.floor(s / 60);
   if (mins < 60) return `${mins} min`;
-  const hours = s / 3600;
-  if (hours >= 10) {
-    return `${hours.toFixed(1).replace(".", ",")} h`;
-  }
   const h = Math.floor(mins / 60);
   const remM = mins % 60;
-  return remM > 0 ? `${h}h ${remM}m` : `${h} h`;
+  return remM > 0 ? `${h}h ${remM}m` : `${h}h`;
 }
 
 function formatSessionElapsed(startedAtUnix) {
