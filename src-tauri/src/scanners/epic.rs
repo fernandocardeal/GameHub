@@ -149,6 +149,7 @@ fn scan_epic_v2(games: &mut Vec<Game>, seen_ids: &mut HashSet<String>) {
     let catalog = load_v2_catalog(&eglv2_root);
     let disk_sizes = load_v2_disk_sizes(&eglv2_root);
     let playtimes = load_v2_playtimes(&eglv2_root);
+    let last_played_map = load_v2_last_played(&eglv2_root);
     let product_slugs = load_v2_product_mapping(&eglv2_root);
     let images_dir = eglv2_root.join("images");
 
@@ -224,6 +225,12 @@ fn scan_epic_v2(games: &mut Vec<Game>, seen_ids: &mut HashSet<String>) {
             if secs > 0 {
                 game.playtime_seconds = secs;
                 game.playtime_source = "epic".to_string();
+            }
+        }
+
+        if let Some(&lp) = last_played_map.get(&artifact.to_ascii_lowercase()) {
+            if lp > 0 {
+                game.last_played = Some(lp);
             }
         }
 
@@ -309,6 +316,69 @@ fn load_v2_product_mapping(eglv2_root: &Path) -> HashMap<String, String> {
         .and_then(|raw| serde_json::from_str::<EpicV2ProductMapping>(&raw).ok())
         .map(|m| m.mapping)
         .unwrap_or_default()
+}
+
+/// Reads `%LOCALAPPDATA%\com.epicgames.eglv2\last-played.json` (keyed by account -> `ns:item:artifact` -> ISO8601).
+fn load_v2_last_played(eglv2_root: &Path) -> HashMap<String, u64> {
+    let mut map = HashMap::new();
+    let path = eglv2_root.join("last-played.json");
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return map;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return map;
+    };
+    let Some(accounts) = val.as_object() else {
+        return map;
+    };
+    for acct_val in accounts.values() {
+        let Some(entries) = acct_val.as_object() else {
+            continue;
+        };
+        for (compound_key, ts_val) in entries {
+            let Some(iso) = ts_val.as_str() else { continue };
+            let Some(unix) = parse_iso8601_to_unix(iso) else { continue };
+            let artifact = compound_key
+                .rsplit(':')
+                .next()
+                .unwrap_or(compound_key)
+                .to_ascii_lowercase();
+            let slot = map.entry(artifact).or_insert(0);
+            if unix > *slot {
+                *slot = unix;
+            }
+        }
+    }
+    map
+}
+
+fn parse_iso8601_to_unix(iso: &str) -> Option<u64> {
+    let b = iso.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let y: i64 = iso.get(0..4)?.parse().ok()?;
+    let m: i64 = iso.get(5..7)?.parse().ok()?;
+    let d: i64 = iso.get(8..10)?.parse().ok()?;
+    let hh: i64 = iso.get(11..13)?.parse().ok()?;
+    let mm: i64 = iso.get(14..16)?.parse().ok()?;
+    let ss: i64 = iso.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let yr = if m <= 2 { y - 1 } else { y };
+    let era = if yr >= 0 { yr } else { yr - 399 } / 400;
+    let yoe = (yr - era * 400) as u64;
+    let mp = if m > 2 { (m - 3) as u64 } else { (m + 9) as u64 };
+    let doy = (153 * mp + 2) / 5 + (d as u64) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + (doe as i64) - 719_468;
+    let secs = days * 86_400 + hh * 3600 + mm * 60 + ss;
+    if secs > 0 {
+        Some(secs as u64)
+    } else {
+        None
+    }
 }
 
 fn find_v2_artwork(images_dir: &Path, key_images: &[EpicV2KeyImage]) -> (Option<String>, Option<String>) {

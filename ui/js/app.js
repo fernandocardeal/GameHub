@@ -1367,8 +1367,9 @@ function buildCardMetaLeftHtml(game) {
     : "";
   const ptText = formatPlaytime(game.playtime_seconds, "");
   const label = storeLabel(game.store);
-  const text = ptText ? `${label} · ${ptText}` : label;
-  return `${dot}<span>${escapeHtml(text)}</span>`;
+  const storeSpan = `<span class="card-store-name">${escapeHtml(label)}</span>`;
+  const ptSpan = ptText ? `<span class="card-playtime">· ${escapeHtml(ptText)}</span>` : "";
+  return `${dot}${storeSpan}${ptSpan}`;
 }
 
 function createGridCard(game) {

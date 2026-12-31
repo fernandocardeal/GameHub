@@ -297,6 +297,7 @@ fn spawn_background_watcher(
             // Collect persistence deltas while holding active_sessions, then apply & save WITHOUT holding active_sessions!
             let mut pending_ext_deltas: Vec<(String, u64)> = Vec::new();
             let mut pending_tracked_deltas: Vec<(String, u64)> = Vec::new();
+            let mut pending_native_deltas: Vec<(String, u64)> = Vec::new();
             let mut pending_finished_sessions: Vec<(String, u64, u64)> = Vec::new();
 
             if let Ok(mut sessions) = sessions_arc.lock() {
@@ -415,6 +416,8 @@ fn spawn_background_watcher(
 
                             if session.accumulate_in_gamehub {
                                 pending_tracked_deltas.push((game_id.clone(), since_flush));
+                            } else {
+                                pending_native_deltas.push((game_id.clone(), since_flush));
                             }
 
                             let new_native = session
@@ -458,6 +461,8 @@ fn spawn_background_watcher(
                         ));
                         if session.accumulate_in_gamehub && remaining > 0 {
                             pending_tracked_deltas.push((game_id.clone(), remaining));
+                        } else if !session.accumulate_in_gamehub && remaining > 0 {
+                            pending_native_deltas.push((game_id.clone(), remaining));
                         }
 
                         let final_native = session
@@ -498,6 +503,7 @@ fn spawn_background_watcher(
             // Persist all playtime/session updates in a SINGLE atomic write outside active_sessions lock!
             let has_persist_work = !pending_ext_deltas.is_empty()
                 || !pending_tracked_deltas.is_empty()
+                || !pending_native_deltas.is_empty()
                 || !pending_finished_sessions.is_empty();
             if has_persist_work {
                 let snapshot_to_write = if let Ok(mut persisted) = persisted_arc.lock() {
@@ -506,6 +512,9 @@ fn spawn_background_watcher(
                     }
                     for (gid, delta) in pending_tracked_deltas {
                         storage::add_tracked_playtime_no_save(&mut persisted, &gid, delta);
+                    }
+                    for (gid, delta) in pending_native_deltas {
+                        storage::add_native_delta_no_save(&mut persisted, &gid, delta);
                     }
                     for (gid, started, dur) in pending_finished_sessions {
                         storage::record_play_session_no_save(&mut persisted, &gid, started, dur);
@@ -871,6 +880,9 @@ fn stop_game_internal(game_id: &str, app: &AppHandle, state: &AppState) -> Resul
                                 .saturating_add(sess.session_added_seconds + remaining),
                         )
                 } else {
+                    if !sess.accumulate_in_gamehub && remaining > 0 {
+                        let _ = storage::add_native_delta(&mut persisted, game_id, remaining);
+                    }
                     sess.native_playtime_seconds
                         .saturating_add(sess.session_added_seconds + remaining)
                 };
@@ -1007,6 +1019,11 @@ async fn get_library(app: AppHandle, state: State<'_, AppState>) -> Result<Libra
             g.is_external_session = is_ext;
             g.session_started_at = Some(ts);
         }
+    }
+
+    // Persist newly discovered authoritative Steam/Epic playtimes so hours survive Epic v2 cache deletion!
+    if let Ok(mut persisted) = state.persisted.lock() {
+        storage::sync_cached_native_playtimes(&mut persisted, &raw_games);
     }
 
     if let Ok(mut raw_cache) = state.raw_scanned_games.lock() {
@@ -1844,6 +1861,8 @@ fn flush_all_active_sessions(state: &AppState) {
                     storage::add_external_session_playtime_no_save(&mut persisted, &game_id, rem);
                 } else if accum && rem > 0 {
                     storage::add_tracked_playtime_no_save(&mut persisted, &game_id, rem);
+                } else if !accum && rem > 0 {
+                    storage::add_native_delta_no_save(&mut persisted, &game_id, rem);
                 }
             }
             let _ = storage::save_state(&persisted);

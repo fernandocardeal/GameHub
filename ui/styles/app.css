@@ -1280,11 +1280,22 @@ button:disabled {
 .card-meta-left {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.card-store-name {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.card-playtime {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 .card-status-dot {

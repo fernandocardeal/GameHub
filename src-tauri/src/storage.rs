@@ -843,6 +843,63 @@ pub fn add_external_session_playtime(
     Ok(cloned)
 }
 
+/// Accumulates local playtime delta for native-store games (Steam/Epic) while their launcher cache
+/// may be temporarily invalidated/missing (e.g., Epic v2 deletes `playtime-cache.json` after gameplay).
+pub fn add_native_delta_no_save(
+    state: &mut PersistedData,
+    game_id: &str,
+    delta_secs: u64,
+) -> GameUserMeta {
+    let meta = state.game_meta.entry(game_id.to_string()).or_default();
+    if delta_secs > 0 {
+        meta.cached_native_delta_seconds =
+            meta.cached_native_delta_seconds.saturating_add(delta_secs);
+        meta.last_played = Some(now_unix_secs());
+    }
+    meta.clone()
+}
+
+pub fn add_native_delta(
+    state: &mut PersistedData,
+    game_id: &str,
+    delta_secs: u64,
+) -> Result<GameUserMeta, String> {
+    let cloned = add_native_delta_no_save(state, game_id, delta_secs);
+    if delta_secs > 0 {
+        save_state(state)?;
+    }
+    Ok(cloned)
+}
+
+/// Persists authoritative native playtimes reported by Steam / Epic scanners so hours NEVER vanish
+/// when Epic Games Launcher v2 invalidates/deletes its volatile `playtime-cache.json`.
+pub fn sync_cached_native_playtimes(
+    state: &mut PersistedData,
+    raw_games: &[crate::models::Game],
+) -> bool {
+    let mut changed = false;
+    for g in raw_games {
+        if g.is_manual || g.playtime_seconds == 0 || g.playtime_source == "gamehub" {
+            continue;
+        }
+        let meta = state.game_meta.entry(g.id.clone()).or_default();
+        let store_secs = g.playtime_seconds;
+        let source_changed = meta.cached_native_playtime_source != g.playtime_source;
+
+        if store_secs > meta.cached_native_playtime_seconds || (store_secs > 0 && source_changed) {
+            meta.cached_native_playtime_seconds = store_secs;
+            meta.cached_native_playtime_source = g.playtime_source.clone();
+            // Authoritative launcher cache updated — reset temporary local delta to prevent double-counting
+            meta.cached_native_delta_seconds = 0;
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = save_state(state);
+    }
+    changed
+}
+
 pub fn set_custom_cover(
     state: &mut PersistedData,
     game_id: &str,

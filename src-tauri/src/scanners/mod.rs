@@ -135,6 +135,12 @@ pub fn hydrate_library(
         });
     }
 
+    // Pre-compute recorded play_sessions totals per game_id as a safety fallback
+    let mut recorded_session_totals: HashMap<&str, u64> = HashMap::new();
+    for s in &state.play_sessions {
+        *recorded_session_totals.entry(s.game_id.as_str()).or_insert(0) += s.duration_seconds;
+    }
+
     // Apply user metadata, cached sizes, playtime, store URLs & launcher overrides to EVERY game
     for game in &mut all_games {
         // Capture native platform playtime reported by store scanners (Steam / Epic) before adding external sessions
@@ -164,14 +170,39 @@ pub fn hydrate_library(
                 }
             }
 
-            // Base / platform playtime (native store playtime or PC GameHub-tracked playtime)
+            // Base / platform playtime:
+            // 1. Explicit manual user override wins
+            // 2. Live authoritative store playtime (never drops below cached native playtime)
+            // 3. Cached native playtime + local delta (protects against Epic v2 deleting playtime-cache.json!)
+            // 4. Local GameHub-tracked playtime or recorded play_sessions fallback
             if meta.manual_playtime_override {
                 game.native_playtime_seconds = meta.tracked_playtime_seconds;
                 game.playtime_source = "gamehub".to_string();
-            } else if game.playtime_source == "gamehub" || game.native_playtime_seconds == 0 {
-                if meta.tracked_playtime_seconds > 0 {
-                    game.native_playtime_seconds = meta.tracked_playtime_seconds;
+            } else if game.playtime_source != "gamehub" && game.native_playtime_seconds > 0 {
+                if meta.cached_native_playtime_seconds > game.native_playtime_seconds {
+                    game.native_playtime_seconds = meta.cached_native_playtime_seconds;
+                }
+            } else if meta.cached_native_playtime_seconds > 0 {
+                game.native_playtime_seconds = meta
+                    .cached_native_playtime_seconds
+                    .saturating_add(meta.cached_native_delta_seconds);
+                if !meta.cached_native_playtime_source.is_empty() {
+                    game.playtime_source = meta.cached_native_playtime_source.clone();
+                } else if game.store == "epic" || game.store == "steam" {
+                    game.playtime_source = game.store.clone();
+                }
+            } else {
+                let local_secs = meta
+                    .tracked_playtime_seconds
+                    .saturating_add(meta.cached_native_delta_seconds);
+                if local_secs > 0 {
+                    game.native_playtime_seconds = local_secs;
                     game.playtime_source = "gamehub".to_string();
+                } else if let Some(&sess_sum) = recorded_session_totals.get(game.id.as_str()) {
+                    if sess_sum > 0 {
+                        game.native_playtime_seconds = sess_sum;
+                        game.playtime_source = "gamehub".to_string();
+                    }
                 }
             }
 
@@ -399,5 +430,36 @@ mod tests {
             assert_eq!(updated.external_playtime_seconds, 3600);
             assert_eq!(updated.playtime_seconds, orig_native + 3600);
         }
+    }
+
+    #[test]
+    fn preserves_cached_epic_playtime_when_epic_invalidates_cache() {
+        let mut raw_fortnite = Game::new_detected(
+            "epic:Fortnite".to_string(),
+            "Fortnite".to_string(),
+            "epic",
+            None,
+            LaunchMethod::Uri {
+                uri: "com.epicgames.launcher://apps/Fortnite".to_string(),
+            },
+            None,
+            None,
+            None,
+        );
+        // Simulate Epic v2 cache missing after a match (scanner returns 0)
+        raw_fortnite.playtime_seconds = 0;
+        raw_fortnite.playtime_source = "gamehub".to_string();
+
+        let mut state = PersistedData::default();
+        let meta = state.game_meta.entry("epic:Fortnite".to_string()).or_default();
+        meta.cached_native_playtime_seconds = 352_800; // 98h previously synced from Epic
+        meta.cached_native_playtime_source = "epic".to_string();
+        meta.cached_native_delta_seconds = 1_800; // 30m just played while Epic invalidated cache
+
+        let snap = hydrate_library(&[raw_fortnite], &state, &HashMap::new(), 1);
+        let fn_game = snap.games.iter().find(|g| g.id == "epic:Fortnite").unwrap();
+        assert_eq!(fn_game.playtime_seconds, 354_600);
+        assert_eq!(fn_game.native_playtime_seconds, 354_600);
+        assert_eq!(fn_game.playtime_source, "epic");
     }
 }

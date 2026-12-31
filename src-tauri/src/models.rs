@@ -210,6 +210,12 @@ pub struct GameUserMeta {
     #[serde(default)]
     pub tracked_playtime_seconds: u64,
     #[serde(default)]
+    pub cached_native_playtime_seconds: u64,
+    #[serde(default)]
+    pub cached_native_playtime_source: String,
+    #[serde(default)]
+    pub cached_native_delta_seconds: u64,
+    #[serde(default)]
     pub external_session_seconds: u64,
     #[serde(default)]
     pub hidden: bool,
