@@ -7,13 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows_sys::Win32::Storage::FileSystem::{
-    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-};
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
@@ -35,16 +31,8 @@ fn invalidate_active_dir_cache() {
     }
 }
 
-fn to_wide_null(path: &Path) -> Vec<u16> {
-    path.as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
-
-/// Atomic OneDrive-safe file writer: writes to a PID-scoped temp file, flushes to disk,
-/// maintains a `.bak` copy for recovery, and atomically replaces the target via MoveFileExW
-/// with short retries for OneDrive sharing locks (ERROR_SHARING_VIOLATION).
+/// Safe OneDrive-friendly file writer using pure Rust std I/O (no raw Win32 MoveFileExW):
+/// maintains a `.bak` backup copy and retries briefly on OneDrive sharing locks (ERROR_SHARING_VIOLATION).
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8], keep_backup: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -55,52 +43,32 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8], keep_backup: bool) -> Resul
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("state");
-    let tmp_path = path.with_file_name(format!("{}.tmp.{}", file_name, std::process::id()));
-
-    {
-        let mut f = File::create(&tmp_path)
-            .map_err(|e| format!("Falha ao criar arquivo temporário: {}", e))?;
-        f.write_all(bytes)
-            .map_err(|e| format!("Falha ao gravar arquivo temporário: {}", e))?;
-        let _ = f.sync_all();
-    }
 
     if keep_backup && path.is_file() {
         let bak_path = path.with_file_name(format!("{}.bak", file_name));
         let _ = fs::copy(path, &bak_path);
     }
 
-    let src_w = to_wide_null(&tmp_path);
-    let dst_w = to_wide_null(path);
-    let backoffs = [25u64, 50, 100, 200];
-
+    let backoffs = [30u64, 60, 120, 240];
+    let mut last_err = String::new();
     for (attempt, delay) in backoffs.iter().enumerate() {
-        let ok = unsafe {
-            MoveFileExW(
-                src_w.as_ptr(),
-                dst_w.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if ok != 0 {
-            return Ok(());
+        match File::create(path).and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        }) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt + 1 < backoffs.len() && e.raw_os_error() == Some(32) {
+                    std::thread::sleep(Duration::from_millis(*delay));
+                    continue;
+                }
+                break;
+            }
         }
-        let err = std::io::Error::last_os_error();
-        if attempt + 1 < backoffs.len() && err.raw_os_error() == Some(32) {
-            std::thread::sleep(Duration::from_millis(*delay));
-            continue;
-        }
-        // Fallback if MoveFileExW fails for cross-volume edge cases
-        if fs::write(path, bytes).is_ok() {
-            let _ = fs::remove_file(&tmp_path);
-            return Ok(());
-        }
-        let _ = fs::remove_file(&tmp_path);
-        return Err(format!("Falha ao salvar {}: {}", path.display(), err));
     }
 
-    let _ = fs::remove_file(&tmp_path);
-    Ok(())
+    Err(format!("Falha ao salvar {}: {}", path.display(), last_err))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

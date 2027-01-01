@@ -75,7 +75,7 @@ pub fn snapshot_running_processes_cached(
                 let pid = entry.th32ProcessID;
                 if pid > 4 && pid != self_pid {
                     let exe_name = extract_exe_name_lower(&entry.szExeFile);
-                    if !is_os_system_noise(&exe_name) && !is_ignored_helper_name(&exe_name) {
+                    if !is_ignored_helper_name(&exe_name) {
                         alive_pids.insert(pid);
                         let norm_path_opt = match pid_cache.get(&pid) {
                             Some((cached_exe, cached_path)) if cached_exe == &exe_name => {
@@ -194,43 +194,6 @@ fn extract_exe_name_lower(buf: &[u16]) -> String {
     OsString::from_wide(&buf[..len])
         .to_string_lossy()
         .to_ascii_lowercase()
-}
-
-fn is_os_system_noise(exe_lower: &str) -> bool {
-    matches!(
-        exe_lower,
-        "svchost.exe"
-            | "conhost.exe"
-            | "csrss.exe"
-            | "wininit.exe"
-            | "winlogon.exe"
-            | "services.exe"
-            | "lsass.exe"
-            | "dwm.exe"
-            | "fontdrvhost.exe"
-            | "smss.exe"
-            | "spoolsv.exe"
-            | "explorer.exe"
-            | "runtimebroker.exe"
-            | "searchhost.exe"
-            | "searchindexer.exe"
-            | "taskhostw.exe"
-            | "sihost.exe"
-            | "ctfmon.exe"
-            | "dllhost.exe"
-            | "wmiprvse.exe"
-            | "msedgewebview2.exe"
-            | "msmpeng.exe"
-            | "audiodg.exe"
-            | "startmenuexperiencehost.exe"
-            | "shellexperiencehost.exe"
-            | "textinputhost.exe"
-            | "widgets.exe"
-            | "onedrive.exe"
-            | "system"
-            | "registry"
-            | "memory compression"
-    )
 }
 
 fn query_process_image_path(pid: u32) -> Option<String> {
